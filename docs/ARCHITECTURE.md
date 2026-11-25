@@ -2,8 +2,8 @@
 
 **Aprovada:** D011–D014, D023 (inici de sessió OAuth amb GitHub) i D024–D026 (projectes,
 tasques, notes, resum diari, Telegram i còpia format 2) a [DECISIONS](DECISIONS.md).
-D027 (política de dades) i D028 (universitat) són **implementades i desplegades**; D027 és
-una proposta amb valors per defecte pendent de confirmar per l'usuari.
+D027 (política de dades) i D028 (universitat) són **implementades i desplegades**; la
+política de D027 està aprovada per l'usuari des del 2026-11-25.
 Evidència i limitacions a [CURRENT_STATE](CURRENT_STATE.md). Aquest document explica
 l'estructura, no certifica desplegament.
 

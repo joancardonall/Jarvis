@@ -16,7 +16,7 @@ enviar per Telegram: 13 eines MCP i les rutes API equivalents, amb idempotència
 aïllament per propietari. D027–D028 (versió 0.3.0) hi afegeix assignatures amb
 grups i professorat, lliuraments com a tasques de l'assignatura, exportació de totes les
 dades i operacions de política de dades per al desenvolupador (purga del que s'ha
-descartat i gestió de connexions OAuth): 19 eines. Només dades fictícies.
+descartat i gestió de connexions OAuth): 19 eines. Política de dades aprovada (D027).
 
 Amb Node >=22.19.0 i npm:
 
@@ -31,8 +31,8 @@ npm run build
 Les proves PostgreSQL dedicades i la configuració d'execució estan a la
 [guia de desenvolupament](docs/DEVELOPMENT.md). **Estat:** desplegat = D023–D028 (19 eines,
 migracions 003 i 004 a Neon, publicat el 2026-11-25); falta que Claude web/app i Claude Code
-es reconnectin i provin les 19 eines, Telegram no està configurat i la política de dades
-(D027) és una proposta pendent de confirmar, per això només dades fictícies. `npm run dev`
+provin la resta d'eines noves i Telegram no està configurat. La política de dades (D027)
+està aprovada des del 2026-11-25: dades reals només dins dels seus límits. `npm run dev`
 arrenca en loopback; sense secrets, només salut és operativa.
 
 ## Documents principals

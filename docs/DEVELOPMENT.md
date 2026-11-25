@@ -307,24 +307,24 @@ esborra també els secrets de Telegram. La migració 003 no es desfà automàtic
 **Estat (2026-11-25): desplegat** des de la branca `feat/data-policy-university` (pujada a
 GitHub, no fusionada a main). **Passos 1–3 executats** amb l'aprovació de l'usuari: migració
 004 a Neon, còpia format 3 i Worker publicat (versió `2c87252d-e793-4e6a-84b5-deefe77c8151`,
-19 eines). **Passos 4–6 pendents:** reconnectar els clients, validar amb dades fictícies i
-confirmar la política. Contra Neon, `data:purge` només s'ha executat en previsualització (tot
+19 eines). **Pas 6 fet** (política confirmada el 2026-11-25); **passos 4–5 parcials:**
+Claude web mostra les 19 eines sense reconnectar i falta provar la resta. Contra Neon, `data:purge` només s'ha executat en previsualització (tot
 a 0) i `oauth:connections` ha llistat 2 connexions; `oauth:revoke` i `data:purge --confirm`
 no s'hi han executat. Evidència a
 [CURRENT_STATE](CURRENT_STATE.md), decisions a [DECISIONS](DECISIONS.md), dades a
 [DATA_MODEL](DATA_MODEL.md), contractes a [API_CONTRACT](API_CONTRACT.md) i
 [MCP_CONTRACT](MCP_CONTRACT.md), riscos a [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
 
-Què afegeix. **D027 (política de dades)** és una **proposta** amb valors per defecte ja
+Què afegeix. **D027 (política de dades)**, **aprovada** el 2026-11-25 amb els valors
 implementats: a l'aplicació res s'esborra, només es *descarta* (una nota passa a `inactive`,
 una tasca a `cancelled`, un projecte o una assignatura a `archived`). L'esborrat definitiu el
 fa el desenvolupador amb una ordre, mai el Worker ni el model, perquè un error de la IA no
 pugui destruir dades. També permet exportar-ho tot i gestionar les connexions OAuth sense
 SQL. **D028 (universitat)** afegeix assignatures amb els seus grups (teoria, seminari,
 laboratori) i tracta lliuraments i exàmens com a tasques amb `course_id`. Passa de 13 a 19
-eines MCP. Fins que l'usuari confirmi la política, **només dades fictícies**.
+eines MCP. Dades reals **només dins dels límits de D027**; les proves, amb dades sintètiques.
 
-### Posada en marxa de D027–D028 (passos 1–3 executats, 4–6 pendents)
+### Posada en marxa de D027–D028 (passos 1–3 i 6 executats, 4–5 parcials)
 
 Ordre important: **migració abans de la còpia i del deploy**. La còpia exigeix que la BD
 tingui totes les migracions del codi, i el codi nou falla si la BD no té les taules noves.
@@ -416,6 +416,7 @@ Mai `npm test | grep ... && npx wrangler deploy ...`.
    [DECISIONS](DECISIONS.md): què es guarda, 30 dies abans de poder purgar i 90 dies com a
    màxim per a les còpies. Confirma-la o demana canvis **abans** de posar-hi dades reals.
    *Resultat:* D027 passa de proposada a aprovada a [DECISIONS](DECISIONS.md).
+   **Fet el 2026-11-25:** l'usuari la va confirmar tal com es va proposar.
 
 **Desfer:** `npx wrangler rollback` (terminal) torna a la versió de D024–D026
 (`962035a5-07aa-4cc5-84cf-fc66fb0367f3`). Les taules i
@@ -947,8 +948,8 @@ transacció REPEATABLE READ READ ONLY i conserva IDs, propietari, dates, estat i
 idempotència. Inclou format i checksums de les migracions 001–004; es valida l'estructura de
 cada fila i el SHA-256. Si la BD no té exactament les migracions del codi (001–004), s'atura
 amb `migration_mismatch`: no es pot fer la còpia amb el codi nou abans de migrar. Màxims:
-10.000 projectes, 1.000 assignatures, 10.000 grups i 50.000 tasques i notes; només dades
-fictícies fins que es confirmi D027.
+10.000 projectes, 1.000 assignatures, 10.000 grups i 50.000 tasques i notes; dades reals
+només dins dels límits de D027.
 
 **Els fitxers de format 2 (D026) es poden restaurar:** el que es va afegir després pren el
 valor per defecte, com ho fan les migracions amb les files existents. Requisit: que les
@@ -968,9 +969,8 @@ Checksum detecta corrupció, no autentica còpies externes desconegudes.
 La còpia no inclou `oauth_grants` ni `summary_runs` (estat operatiu, no dades de
 l'usuari): després de restaurar cal tornar a connectar els clients OAuth.
 
-Aquesta és una prova acotada de restauració. La política proposada a D027 hi afegeix només
-una recomanació: no conservar còpies de més de 90 dies quan hi hagi dades reals, esborrant-les
-a mà. La còpia és local, en clar, sense xifrat propi ni retenció automatitzada.
+Aquesta és una prova acotada de restauració. La política aprovada a D027 hi afegeix només
+una regla: no conservar còpies de més de 90 dies, esborrant-les a mà. La còpia és local, en clar, sense xifrat propi ni retenció automatitzada.
 No activar backups comercials ni emmagatzematge de pagament.
 
 ### 5. Prova del Worker local contra Neon

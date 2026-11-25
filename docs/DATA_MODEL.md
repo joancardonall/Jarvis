@@ -213,8 +213,7 @@ s'esborren amb la purga del desenvolupador (secció següent).
 
 ## Cicle de vida de les dades
 
-Proposta de D027 amb valors per defecte implementats; la confirmació de l'usuari és
-pendent. Mentrestant, només dades fictícies.
+Política de D027, aprovada per l'usuari el 2026-11-25 amb els valors implementats.
 
 1. **Actiu:** l'estat normal.
 2. **Descartat:** a l'aplicació (API, MCP, model) res s'esborra; es descarta: nota
@@ -307,7 +306,7 @@ a `notes`), memòria explícita i el registre d'enviaments del resum. Queda com 
 - No modelar tot com a `memories` genèriques: les tasques, dates i estats necessiten estructura.
 - No exposar SQL lliure via MCP.
 - No guardar contrasenyes, credencials, dades bancàries, de salut ni dades sensibles de
-  tercers (proposta D027).
+  tercers (D027, aprovada).
 
 ## Pendent de decidir
 
