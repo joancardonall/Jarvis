@@ -13,17 +13,15 @@ web/app i Claude Code es reconnectin i provin les 13 eines, i configurar i valid
 
 D027–D028 (política de dades amb exportació, purga i gestió de connexions OAuth, còpia
 format 3, i assignatures amb grups, lliuraments i notes acadèmiques) estan **desplegades**
-des del 2026-11-25 des de la branca `feat/data-policy-university` (no fusionada): migració
-004 aplicada a Neon i Worker publicat amb 19 eines. **Pendents:** que Claude web/app i Claude
-Code es reconnectin i provin les 19 eines, i que l'usuari confirmi la política de dades, que
-ara és una proposta amb valors per defecte. Fins llavors, només dades fictícies.
+des del 2026-11-25 i fusionades a main el mateix dia: migració 004 aplicada a Neon i Worker
+publicat amb 19 eines. La política de dades està **aprovada** (2026-11-25): dades reals només
+dins dels límits de D027. **Pendent:** provar la resta d'eines noves des dels clients reals.
 
 Ordre dels increments que queden (segons el pla de producte):
 
-1. Validar D027–D028 (ja desplegades) amb Claude web i Claude Code reals; confirmar la
-   política de dades abans de posar-hi dades reals (passos a
+1. Acabar de validar D027–D028 amb Claude web i Claude Code reals (passos a
    [DEVELOPMENT](DEVELOPMENT.md#política-de-dades-i-universitat--d027d028)).
-2. Google Calendar dins del resum diari.
+2. Google Calendar dins del resum diari (següent bloc: calendari, disseny pendent d'aprovar).
 3. Aplicació web (PWA) amb inici de sessió.
 4. Entrenaments i importació de Hevy.
 5. Garmin i Gmail, només si se'n verifica l'accés real.

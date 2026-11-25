@@ -134,19 +134,21 @@ entrenaments, integracions i seguiment proactiu per Telegram.
 
 Desplegat (2026-11-25): OAuth amb GitHub (D023), el circuit de projectes, tasques, memòria i
 resum diari (D024–D026), i la política de dades amb exportació, purga i gestió de connexions
-(D027) i universitat (D028), des de la branca `feat/data-policy-university` (no fusionada).
-**Següent tasca:** reconnectar Claude web/app i Claude Code, validar les 19 eines amb dades
-fictícies seguint `docs/DEVELOPMENT.md` i que l'usuari confirmi la política de dades (D027).
-Publicar, pujar secrets, migrar la BD real i fusionar a main els executa o els confirma
-l'usuari.
+(D027) i universitat (D028), fusionats a main el 2026-11-25. La política de dades (D027) està
+**aprovada** des del 2026-11-25. **Següent tasca:** validar la resta d'eines de D027–D028 amb
+els clients reals seguint `docs/DEVELOPMENT.md`. Següent bloc: calendari, disseny pendent
+d'aprovar. Publicar, pujar secrets, migrar la BD real i fusionar a main els executa o els
+confirma l'usuari.
 
 Regles que s'han de mantenir en qualsevol canvi:
 - El rol del Worker no esborra mai files ni en canvia el propietari. L'esborrat definitiu
   només existeix com a ordre del desenvolupador (`npm run data:purge`).
 - Abans de desplegar: executar les proves, llegir-ne el resultat i, només llavors, desplegar
   en una ordre separada. Mai encadenar el deploy darrere d'una ordre de proves filtrada.
-- Continua prohibit desar dades personals reals fins que l'usuari confirmi la política de
-  dades de `docs/SECURITY_PRIVACY.md`.
+- Només es poden desar dades personals reals dins dels límits de D027
+  (`docs/SECURITY_PRIVACY.md`): res de contrasenyes, credencials, dades bancàries, de salut
+  ni dades sensibles de tercers. Les proves, comprovacions i scripts de verificació
+  continuen fent servir exclusivament dades sintètiques.
 
 Després es continua segons `docs/roadmap.md`. Cada funcionalitat nova necessita l'aprovació
 del seu abast. L'estat real es consulta sempre a `docs/CURRENT_STATE.md`.

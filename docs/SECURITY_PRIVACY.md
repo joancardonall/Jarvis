@@ -87,8 +87,8 @@ Cron Trigger real no provats. Evidència a [CURRENT_STATE](CURRENT_STATE.md), de
 Abans només hi havia noms i descripcions de projectes. Ara també: tasques (títol, notes,
 dates de venciment), notes de memòria (decisions, preguntes obertes, fets, **preferències**)
 amb la seva procedència, i l'estat i les dates de revisió de cada projecte. Això pot acabar
-descrivint la vida d'una persona amb força detall. **Fins que hi hagi una política de dades
-personals (retenció, esborrat, exportació), només s'hi posen dades fictícies.**
+descrivint la vida d'una persona amb força detall. **Per això les dades reals només s'hi
+posen dins dels límits de la política de dades personals (D027, aprovada el 2026-11-25).**
 
 ### Proteccions
 
@@ -188,12 +188,13 @@ recuperació gratuïta no substitueix còpies independents. Restauració acotada
 localment i sobre Neon en BD separada; no equival a recuperació completa del compte. Guia de configuració a
 [DEVELOPMENT](DEVELOPMENT.md), evidència a [CURRENT_STATE](CURRENT_STATE.md).
 
-## Política de dades personals (D027) — proposada, pendent de confirmació
+## Política de dades personals (D027) — aprovada el 2026-11-25
 
 **Estat:** els mecanismes estan implementats i **desplegats** des del 2026-11-25; contra Neon
 només s'ha executat la purga en previsualització (res esborrat) i el llistat de connexions. Els
-valors (què es pot desar, terminis) són una proposta. **Fins que l'usuari la confirmi,
-Jarvis només ha de contenir dades fictícies.**
+valors (què es pot desar, terminis) els va confirmar l'usuari el 2026-11-25 tal com es van
+proposar. **Jarvis pot contenir dades personals reals només dins d'aquests límits;** les
+proves i els scripts de verificació continuen amb dades sintètiques.
 
 **Què s'hi pot desar:** projectes, tasques, notes i dades acadèmiques pròpies.
 
@@ -209,7 +210,7 @@ d'IA que fa de client i, si Telegram està actiu, els títols viatgen cap a Tele
    assignatura. Deixa de sortir a les consultes normals, però continua a la base de dades,
    a l'exportació i a les còpies. Es pot recuperar.
 3. **Purgat.** `npm run data:purge` esborra definitivament el que fa més de 30 dies
-   (valor proposat) que es va descartar. L'executa el desenvolupador al seu ordinador, amb el
+   (valor aprovat) que es va descartar. L'executa el desenvolupador al seu ordinador, amb el
    rol migrador; **el Worker i el model no poden esborrar res**. Per defecte l'ordre només
    mostra què esborraria. Purgar un projecte o una assignatura arxivats n'esborra també les
    tasques i les notes, excepte les que també pertanyen a una cosa viva (només es desvinculen).
@@ -228,7 +229,7 @@ d'IA que fa de client i, si Telegram està actiu, els títols viatgen cap a Tele
 
 **Còpies de seguretat:** fitxers JSON en clar a `backups/`, privats (permisos 0600) i
 ignorats per Git. Contenen totes les dades, també les que després es purguin. No es netegen
-soles: quan hi hagi dades reals, esborrar a mà les de més de 90 dies (valor proposat) i no
+soles: esborrar a mà les de més de 90 dies (valor aprovat) i no
 copiar-les a serveis al núvol.
 
 **On viuen les dades:** Neon (PostgreSQL, Frankfurt, UE), el Worker de Cloudflare les

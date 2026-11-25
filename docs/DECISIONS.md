@@ -349,7 +349,8 @@ en clar: no és una política de còpies per a dades personals.
 
 **Estat:** l'usuari va demanar el 2026-11-25 continuar amb aquest bloc. Els **mecanismes estan
 implementats i desplegats** des del 2026-11-25 (migració 004 a Neon, Worker publicat), pendents
-de validar amb clients reals. Els **valors de la política són una proposta**: l'usuari els ha de confirmar abans de desar-hi dades personals reals.
+de validar amb clients reals. Els **valors de la política estan aprovats**: l'usuari els va
+confirmar tal com es van proposar el 2026-11-25 («confirmo la política»).
 Política completa a [SECURITY_PRIVACY](SECURITY_PRIVACY.md); ordres a [DEVELOPMENT](DEVELOPMENT.md).
 **Context:** des de D024 Jarvis pot contenir informació personal, però «oblidar» només
 amagava i no hi havia manera d'esborrar de debò, d'exportar les dades ni de veure o tancar
@@ -358,7 +359,7 @@ les connexions dels clients sense escriure SQL.
 - **Esborrat en dos temps.** L'aplicació només descarta (desactivar, cancel·lar, arxivar).
   L'esborrat definitiu el fa el desenvolupador amb `npm run data:purge`, amb el rol migrador,
   mai el Worker ni el model. Per defecte l'ordre només previsualitza.
-- **Retenció proposada:** 30 dies entre el descart i la purga; còpies locals de més de
+- **Retenció aprovada:** 30 dies entre el descart i la purga; còpies locals de més de
   90 dies s'esborren a mà.
 - **Exportació completa** per eina MCP i per API.
 - **Connexions OAuth** llistables i revocables amb ordres; la purga també neteja les caducades.

@@ -24,15 +24,15 @@ connexió amb Claude Code, ara disponible; només dades fictícies i pla Free.
 web/app i Claude Code. **Publicat el 2026-11-25, pendent de validar amb els clients:** llistar i editar projectes,
 tasques, notes i resum diari (D024–D026). Telegram implementat però no configurat.
 **Desplegat el 2026-11-25, pendent de validar amb els clients:** universitat, exportació, purga
-i gestió de connexions (D027–D028). La política de dades encara és una proposta: només dades
-fictícies.
+i gestió de connexions (D027–D028). La política de dades (D027) està aprovada des del
+2026-11-25: dades reals només dins dels seus límits.
 
-## Política de dades i universitat (D027–D028) — desplegat; clients i política pendents
+## Política de dades i universitat (D027–D028) — desplegat i política aprovada; clients pendents
 
 Demanat per l'usuari el 2026-11-25 («continua amb el bloc 2 i 3»). Branca
-`feat/data-policy-university`, pujada a GitHub i **no fusionada a main**. Posada en marxa
-aprovada per l'usuari el mateix dia («endavant amb la posada en marxa»). Continua sense
-autoritzar: desar dades reals (la política de dades no està confirmada). Decisions a
+`feat/data-policy-university`, fusionada a main el 2026-11-25. Posada en marxa aprovada per
+l'usuari el mateix dia («endavant amb la posada en marxa»). Política de dades confirmada per
+l'usuari el 2026-11-25 («confirmo la política»): dades reals permeses dins de D027. Decisions a
 [DECISIONS](DECISIONS.md) (D027, D028); passos de posada en marxa a [DEVELOPMENT](DEVELOPMENT.md).
 
 **Posada en marxa (2026-11-25)** (executat per l'agent amb l'aprovació de l'usuari):
@@ -61,7 +61,7 @@ autoritzar: desar dades reals (la política de dades no està confirmada). Decis
 - Ordres del desenvolupador: `data:purge` (previsualitza per defecte), `oauth:connections`,
   `oauth:revoke`. Còpia format 3; el format 2 continua sent restaurable.
 - Migració `004_courses.sql` i permisos per columnes a les taules noves.
-- Política de dades escrita a [SECURITY_PRIVACY](SECURITY_PRIVACY.md), **com a proposta**.
+- Política de dades a [SECURITY_PRIVACY](SECURITY_PRIVACY.md), **aprovada el 2026-11-25**.
 
 **Revisió independent (2026-11-25):** cap troballa crítica ni alta; l'aïllament entre
 propietaris es va comprovar amb proves de concepte sobre PostgreSQL. Corregit amb proves:
@@ -90,9 +90,9 @@ el Worker públic, `list_courses` retorna l'assignatura fictícia de prova amb e
 exportació); `oauth:revoke` i la purga confirmada contra Neon; Telegram sense configurar.
 Fusionat a main el 2026-11-25 a petició de l'usuari.
 
-**Pendent de l'usuari:** reconnectar els clients i validar les 19 eines amb dades fictícies;
-confirmar la política de dades (30 dies abans de purgar, 90 dies de còpies, dades que no s'hi
-desen).
+**Política de dades confirmada (2026-11-25):** 30 dies abans de poder purgar, còpies de més
+de 90 dies esborrades a mà i llista de dades que no s'hi desen, tal com es van proposar.
+**Pendent:** provar la resta d'eines noves des d'un client real.
 
 ## Projectes, tasques, memòria, resum i Telegram (D024–D026) — desplegat; clients i Telegram pendents
 
@@ -378,7 +378,7 @@ Els timings que Wrangler imprimeix són durada de petició, **no CPU del proveï
   Claude web/app i Claude Code verificats el 2026-11-25.
 - La còpia cobreix projectes, assignatures, grups, tasques i notes (format 3): no és pg_dump
   complet ni recuperació del compte. No hi ha xifrat propi, retenció automatitzada ni còpia
-  fora del dispositiu provats. La política de còpies de D027 és una proposta.
+  fora del dispositiu provats. La política de còpies de D027 (90 dies, a mà) està aprovada.
 - OAuth publicat i verificat (D023). No hi ha login web propi,
   rate limiter distribuït o garanties de disponibilitat.
   Quotes Free poden interrompre el servei; cap fallback facturable.
@@ -389,12 +389,12 @@ La preparació Free, migració, persistència i restauració remotes de l'increm
 han quedat verificades. No cal repetir ops:provision, token, backup o restore:
 aquests scripts rebutgen sobreescriure fitxers o bases ja ocupats.
 
-**Següent pas: validar D024–D028 amb els clients reals** seguint
-[DEVELOPMENT](DEVELOPMENT.md): migracions 003 i 004 i deploy fets; falta reconnectar Claude
-web/app i Claude Code, provar les 19 eines amb dades fictícies i que l'usuari confirmi la
-política de dades.
+**Següent pas: acabar de validar D024–D028 amb els clients reals** seguint
+[DEVELOPMENT](DEVELOPMENT.md): migracions 003 i 004, deploy i política de dades fets; falta
+provar la resta d'eines noves des de Claude web/app i Claude Code. Següent bloc: calendari,
+disseny pendent d'aprovar.
 Publicació inicial autoritzada i executada segons D021. HTTPS i `npm run dev:verify-remote` ja passen.
-No habilitar autodeploy. Les dades personals continuen prohibides.
+No habilitar autodeploy. Dades personals reals només dins dels límits de D027.
 Guia i ordres a [DEVELOPMENT](DEVELOPMENT.md). La reconciliació documental i el
 [flux Git](GIT_WORKFLOW.md) estan aprovats; rotació real autoritzada i executada a D022.
 Des de D024–D026 un xat nou pot trobar un projecte pel nom (`list_projects`), sense l’UUID.
@@ -416,6 +416,6 @@ D027–D028 implementades a `feat/data-policy-university` (surt de `feat/jarvis-
 revisió independent aplicada. El 2026-11-25: branca pujada (no fusionada), migració 004 a
 Neon, còpia format 3 i Worker desplegat (versió `2c87252d-e793-4e6a-84b5-deefe77c8151`).
 
-Pendent: reconnectar els clients, validar les 19 eines amb dades fictícies i, més endavant,
-activar Telegram. L'usuari ha de confirmar la política de dades abans de posar-hi res real, i aprovar l'abast del bloc següent del
-[roadmap](roadmap.md) (calendari, app web, entrenaments).
+Política de dades (D027) aprovada el 2026-11-25. Pendent: provar la resta d'eines noves des
+dels clients, executar `oauth:revoke` i la purga confirmada contra Neon i activar Telegram.
+Següent bloc del [roadmap](roadmap.md): calendari, disseny pendent d'aprovar.
