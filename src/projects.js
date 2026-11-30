@@ -27,6 +27,8 @@ export const projectUpdateInput = z.object({
   priority: priority.optional(),
   review_at: calendarDate.nullable().optional(),
   snoozed_until: calendarDate.nullable().optional(),
+  // Where the project is now, what blocks it, the next step. Overwritten each time; '' clears it.
+  current_state: text(2000).optional(),
 }).strict().refine(input => Object.keys(input).length > 1, 'nothing_to_update');
 
 export async function digest(value) {
@@ -42,6 +44,8 @@ export function projectView(row) {
     snoozed_until: dateView(row.snoozed_until),
     created_at: instantView(row.created_at), updated_at: instantView(row.updated_at),
     last_activity_at: instantView(row.last_activity_at ?? row.updated_at),
+    current_state: row.current_state ?? '',
+    current_state_updated_at: row.current_state_updated_at ? instantView(row.current_state_updated_at) : null,
   };
 }
 

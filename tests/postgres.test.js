@@ -124,7 +124,16 @@ test('real PostgreSQL: migration 003 keeps existing projects; tasks, notes and s
     await pool.query("UPDATE projects SET updated_at = '2029-12-01T10:00:00Z' WHERE id = $1", [legacy.id]);
     await pool.query(await sql('003_tasks_notes_summary.sql'));
     await pool.query(await sql('004_courses.sql'));
+    // A note saved before migration 005 keeps its content and gets default provenance.
+    await pool.query(`INSERT INTO notes (id, owner_id, kind, content, source, request_hash)
+      VALUES ($1, $2, 'decision', 'Legacy note', 'chat', $3)`, [crypto.randomUUID(), ownerB, 'a'.repeat(64)]);
+    await pool.query(await sql('005_working_memory.sql'));
+    const legacyNote = (await pool.query("SELECT * FROM notes WHERE content = 'Legacy note'")).rows[0];
+    assert.deepEqual([legacyNote.kind, legacyNote.source, legacyNote.source_type, legacyNote.source_ref, legacyNote.source_date],
+      ['decision', 'chat', 'conversation', '', null]);
+    await pool.query('DELETE FROM notes');
     const migrated = (await run(GET_PROJECT, [ownerB, legacy.id]))[0];
+    assert.deepEqual([migrated.current_state, migrated.current_state_updated_at], ['', null]);
     assert.equal(migrated.priority, 'normal');
     assert.equal(migrated.status, 'active');
     assert.equal(migrated.review_at, null);
@@ -145,6 +154,9 @@ test('real PostgreSQL: migration 003 keeps existing projects; tasks, notes and s
     await assert.rejects(pool.query("UPDATE tasks SET status = 'done' WHERE completed_at IS NULL"), { code: '23514' });
     await assert.rejects(pool.query("UPDATE tasks SET status = 'pending'"), { code: '23514' });
     await assert.rejects(pool.query("UPDATE notes SET kind = 'secret'"), { code: '23514' });
+    await assert.rejects(pool.query("UPDATE notes SET source_type = 'telepathy'"), { code: '23514' });
+    await assert.rejects(pool.query("UPDATE notes SET source_ref = repeat('x', 501)"), { code: '22001' });
+    await assert.rejects(pool.query("UPDATE projects SET current_state = repeat('x', 2001)"), { code: '22001' });
     await assert.rejects(pool.query("UPDATE projects SET status = 'deleted'"), { code: '23514' });
     await assert.rejects(pool.query("UPDATE projects SET priority = 'urgent'"), { code: '23514' });
     await assert.rejects(pool.query("UPDATE tasks SET title = '  '"), { code: '23514' });

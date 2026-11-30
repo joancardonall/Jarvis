@@ -22,7 +22,7 @@ await runSafely(async () => {
     if (command === 'migrate') {
       await migrate(client);
       await grantRuntime(client);
-      console.log('Migrations 001-004 and runtime table grants verified.');
+      console.log('Migrations 001-005 and runtime table grants verified.');
     } else if (command === 'backup') {
       const snapshot = await snapshotData(client);
       await mkdir('backups', { recursive: true, mode: 0o700 });
@@ -88,6 +88,9 @@ await runSafely(async () => {
           has_column_privilege(current_user,'public.tasks','course_id','UPDATE') AS can_link_course,
           NOT has_column_privilege(current_user,'public.courses','owner_id','UPDATE') AS course_owner_fixed,
           NOT has_table_privilege(current_user,'public.courses','DELETE') AS no_course_delete,
+          has_column_privilege(current_user,'public.projects','current_state','UPDATE') AS can_set_current_state,
+          has_column_privilege(current_user,'public.notes','source_ref','UPDATE') AS can_set_provenance,
+          NOT has_column_privilege(current_user,'public.notes','owner_id','UPDATE') AS note_owner_still_fixed,
           has_table_privilege(current_user, 'public.oauth_grants','SELECT, INSERT, UPDATE') AS can_use_grants,
           NOT has_table_privilege(current_user,'public.oauth_grants','DELETE') AS no_grant_delete,
           NOT has_schema_privilege(current_user,'public','CREATE') AS no_ddl

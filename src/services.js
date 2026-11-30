@@ -7,6 +7,7 @@ import { parse } from './validation.js';
 
 // Kept small enough for one response of the database driver and of an MCP client.
 const EXPORT_LIMIT = 1000;
+const RECENT_UPDATES = 5;
 const EXPORT_VIEWS = { projects: projectView, tasks: taskView, notes: noteView, courses: courseView, course_groups: groupView };
 
 // Builds every domain service on top of one repository. API and MCP both call these services
@@ -23,12 +24,16 @@ export function createServices(repository, clock = Date.now) {
     async overview(owner, input) {
       const { project_id } = parse(projectLookup, input, 'invalid_project_id');
       const project = await projects.get(owner, { project_id }); // throws 404 when missing or foreign
-      const [tasks, notes] = await Promise.all([
+      // The project's current state comes first (inside `project`), then the latest log entries,
+      // open tasks and the rest of its active notes (the log entries are not repeated there).
+      const [tasks, notes, updates] = await Promise.all([
         repository.listTasks(owner, { project_id, status: 'open', due_before: null, limit: 101 }),
-        repository.searchNotes(owner, { query: null, kind: null, project_id, include_inactive: false, limit: 101 }),
+        repository.searchNotes(owner, { query: null, kind: null, project_id, include_inactive: false, limit: 101,
+          exclude_updates: true }),
+        repository.searchNotes(owner, { query: null, kind: 'update', project_id, include_inactive: false, limit: RECENT_UPDATES }),
       ]);
-      return { project, open_tasks: tasks.slice(0, 100).map(taskView), notes: notes.slice(0, 100).map(noteView),
-        truncated: tasks.length > 100 || notes.length > 100 };
+      return { project, recent_updates: updates.map(noteView), open_tasks: tasks.slice(0, 100).map(taskView),
+        notes: notes.slice(0, 100).map(noteView), truncated: tasks.length > 100 || notes.length > 100 };
     },
     // Portability: everything stored about the owner, including inactive, cancelled and archived
     // items, in the same public form the other operations return.

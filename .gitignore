@@ -45,3 +45,6 @@ node_modules/
 coverage/
 backups/
 .neon
+
+# Claude Skill package built from skill/ (see docs/DEVELOPMENT.md)
+jarvis-skill.zip
