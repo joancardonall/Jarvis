@@ -80,6 +80,18 @@ await runSafely(async () => {
     assert.equal(courses.courses.find(found => found.id === course.id).groups.length, 1);
     assert.ok((await tool('get_course_overview', { course_id: course.id })).open_tasks.some(found => found.id === deliverable.id));
     assert.ok((await tool('export_data', {})).courses.some(found => found.id === course.id));
+    // Working memory: current state, session log entry and provenance, read back through the overview.
+    const state = 'Synthetic Neon state proof: verified. Next: nothing.';
+    assert.equal((await tool('update_project', { project_id: first.id, current_state: state })).current_state, state);
+    const entry = await tool('save_note', { kind: 'update', project_id: first.id, content: 'Synthetic Neon session proof',
+      source_type: 'web', source_ref: 'https://example.com/synthetic-neon-proof', source_date: '2030-01-14',
+      idempotency_key: 'jarvis-neon-update-proof' });
+    assert.deepEqual([entry.source_type, entry.source_date], ['web', '2030-01-14']);
+    const resumed = await tool('get_project_overview', { project_id: first.id });
+    assert.equal(resumed.project.current_state, state);
+    assert.ok(resumed.recent_updates.some(found => found.id === entry.id));
+    assert.equal(resumed.notes.some(found => found.id === entry.id), false);
+    assert.ok(client.getInstructions()?.includes('get_project_overview'));
     const listed = await send(new Request(`${base}/api/v1/tasks?project_id=${first.id}`, { headers }));
     assert.equal(listed.status, 200);
     assert.ok((await listed.json()).tasks.some(found => found.id === task.id));

@@ -17,6 +17,10 @@ export const UPDATE_PROJECT = `
       status = COALESCE($5::text, status), priority = COALESCE($6::text, priority),
       review_at = CASE WHEN $7::boolean THEN $8::date ELSE review_at END,
       snoozed_until = CASE WHEN $9::boolean THEN $10::date ELSE snoozed_until END,
+      current_state = COALESCE($12::text, current_state),
+      -- Only a real change of the state moves its date: repeating the same text does not.
+      current_state_updated_at = CASE WHEN $12::text IS NOT NULL AND $12::text IS DISTINCT FROM current_state
+                                      THEN $11::timestamptz ELSE current_state_updated_at END,
       updated_at = $11::timestamptz, last_activity_at = $11::timestamptz
   WHERE owner_id = $1 AND id = $2
   RETURNING *`;
@@ -91,9 +95,11 @@ export const CREATE_NOTE = `
     WHERE id = $3::uuid AND owner_id = $2::uuid AND NOT EXISTS (SELECT 1 FROM replayed)
       AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM course)) RETURNING id)
   INSERT INTO notes (id, owner_id, project_id, kind, content, source,
-                     idempotency_key, request_hash, created_at, updated_at, course_id)
+                     idempotency_key, request_hash, created_at, updated_at, course_id,
+                     source_type, source_ref, source_date)
   SELECT $1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::text,
-         $7::text, $8::text, $9::timestamptz, $9::timestamptz, $10::uuid
+         $7::text, $8::text, $9::timestamptz, $9::timestamptz, $10::uuid,
+         $11::text, $12::text, $13::date
   WHERE EXISTS (SELECT 1 FROM replayed)
      OR (($3::uuid IS NULL OR EXISTS (SELECT 1 FROM touched))
          AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM course)))
@@ -108,6 +114,7 @@ export const SEARCH_NOTES = `
     AND ($4::uuid IS NULL OR project_id = $4::uuid)
     AND ($5::boolean OR status = 'active')
     AND ($7::uuid IS NULL OR course_id = $7::uuid)
+    AND (NOT $8::boolean OR kind <> 'update')
   ORDER BY created_at DESC, id
   LIMIT $6`;
 
@@ -115,7 +122,9 @@ export const UPDATE_NOTE = `
   WITH updated AS (
     UPDATE notes
     SET content = COALESCE($3::text, content), kind = COALESCE($4::text, kind),
-        status = COALESCE($5::text, status), updated_at = $6::timestamptz
+        status = COALESCE($5::text, status), updated_at = $6::timestamptz,
+        source_type = COALESCE($7::text, source_type), source_ref = COALESCE($8::text, source_ref),
+        source_date = CASE WHEN $9::boolean THEN $10::date ELSE source_date END
     WHERE owner_id = $1 AND id = $2
     RETURNING *),
   touched AS (
@@ -192,7 +201,7 @@ export function domainOperations(run) {
     async updateProject(owner, id, changes, now) {
       return (await query(UPDATE_PROJECT, [owner, id, changes.name ?? null, changes.description ?? null,
         changes.status ?? null, changes.priority ?? null, has(changes, 'review_at'), changes.review_at ?? null,
-        has(changes, 'snoozed_until'), changes.snoozed_until ?? null, now]))[0];
+        has(changes, 'snoozed_until'), changes.snoozed_until ?? null, now, changes.current_state ?? null]))[0];
     },
     async createTask(task, now) {
       return (await query(CREATE_TASK, [task.id, task.owner_id, task.project_id, task.title, task.notes,
@@ -209,14 +218,17 @@ export function domainOperations(run) {
     },
     async createNote(note, now) {
       return (await query(CREATE_NOTE, [note.id, note.owner_id, note.project_id, note.kind, note.content,
-        note.source, note.idempotency_key, note.request_hash, now, note.course_id ?? null]))[0];
+        note.source, note.idempotency_key, note.request_hash, now, note.course_id ?? null,
+        note.source_type ?? 'conversation', note.source_ref ?? '', note.source_date ?? null]))[0];
     },
-    searchNotes(owner, { query: search, kind, project_id, include_inactive, limit, course_id = null }) {
-      return query(SEARCH_NOTES, [owner, containing(search), kind, project_id, include_inactive, limit, course_id]);
+    searchNotes(owner, { query: search, kind, project_id, include_inactive, limit, course_id = null, exclude_updates = false }) {
+      return query(SEARCH_NOTES, [owner, containing(search), kind, project_id, include_inactive, limit, course_id,
+        exclude_updates]);
     },
     async updateNote(owner, id, changes, now) {
       return (await query(UPDATE_NOTE, [owner, id, changes.content ?? null, changes.kind ?? null,
-        changes.status ?? null, now]))[0];
+        changes.status ?? null, now, changes.source_type ?? null, changes.source_ref ?? null,
+        has(changes, 'source_date'), changes.source_date ?? null]))[0];
     },
     async createCourse(course, now) {
       return (await query(CREATE_COURSE, [course.id, course.owner_id, course.name, course.code, course.term,

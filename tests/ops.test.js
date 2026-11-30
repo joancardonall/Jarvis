@@ -30,7 +30,7 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     await migrate(migrator);
     await migrate(migrator); // checksum ledger makes a repeated invocation safe
     assert.deepEqual((await migrator.query('SELECT version FROM jarvis_migrations ORDER BY version')).rows.map(row => row.version),
-      ['001', '002', '003', '004']);
+      ['001', '002', '003', '004', '005']);
     await grantRuntime(migrator);
     await grantRuntime(migrator);
     await runtime.connect();
@@ -56,6 +56,7 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       'DELETE FROM notes', 'DELETE FROM oauth_grants', 'DELETE FROM summary_runs', 'TRUNCATE tasks',
       'DELETE FROM courses', 'DELETE FROM course_groups', `UPDATE courses SET owner_id='${ownerB}'`,
       `UPDATE course_groups SET course_id='${ownerB}'`, "UPDATE course_groups SET label='x'",
+      "UPDATE notes SET request_hash=request_hash", "UPDATE notes SET created_at=now()",
       `UPDATE projects SET owner_id='${ownerB}'`, `UPDATE tasks SET owner_id='${ownerB}'`,
       `UPDATE notes SET owner_id='${ownerB}'`, "UPDATE projects SET request_hash=request_hash",
       "UPDATE tasks SET created_at=now()", 'SELECT * FROM jarvis_migrations', 'ALTER TABLE tasks ADD COLUMN x int',
@@ -67,7 +68,10 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
 
     // Backup covers projects, tasks and notes of every owner; operational tables are left out.
     const snapshot = await snapshotData(migrator);
-    assert.equal(snapshot.payload.format, 3);
+    assert.equal(snapshot.payload.format, 4);
+    assert.ok(snapshot.payload.projects.some(project => project.current_state === 'Wheels ordered.' && project.current_state_updated_at));
+    assert.ok(snapshot.payload.notes.some(note => note.kind === 'update'));
+    assert.ok(snapshot.payload.notes.some(note => note.source_ref === 'https://example.com/synthetic' && note.source_type === 'web'));
     assert.ok(snapshot.payload.courses.length >= 2);
     assert.ok(snapshot.payload.course_groups.length >= 4);
     assert.ok(snapshot.payload.tasks.some(task => task.course_id));

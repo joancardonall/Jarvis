@@ -83,7 +83,8 @@ export function memoryRepository() {
         row.owner_id === data.owner_id && row.idempotency_key === data.idempotency_key);
       if (existing) return existing;
       const row = { ...data, status: 'active', priority: 'normal', review_at: null, snoozed_until: null,
-        created_at: new Date(), updated_at: new Date(), last_activity_at: new Date() };
+        created_at: new Date(), updated_at: new Date(), last_activity_at: new Date(),
+        current_state: '', current_state_updated_at: null };
       rows.set(row.id, row);
       return row;
     },
@@ -102,6 +103,10 @@ export function memoryRepository() {
       if (row?.owner_id !== owner) return undefined;
       for (const field of ['name', 'description', 'status', 'priority']) if (changes[field] != null) row[field] = changes[field];
       for (const field of ['review_at', 'snoozed_until']) if (Object.hasOwn(changes, field)) row[field] = changes[field];
+      if (changes.current_state != null && changes.current_state !== row.current_state) {
+        row.current_state = changes.current_state;
+        row.current_state_updated_at = now;
+      }
       row.updated_at = now;
       row.last_activity_at = now;
       return row;
@@ -130,10 +135,14 @@ export function memoryRepository() {
       touch(owner, task.project_id, now);
       return task;
     },
-    async createNote(note, now) { return insertItem(notes, note, { status: 'active' }, now); },
-    async searchNotes(owner, { query, kind, project_id, include_inactive, limit, course_id = null }) {
+    async createNote(note, now) {
+      return insertItem(notes, { ...note, source_type: note.source_type ?? 'conversation', source_ref: note.source_ref ?? '',
+        source_date: note.source_date ?? null }, { status: 'active' }, now);
+    },
+    async searchNotes(owner, { query, kind, project_id, include_inactive, limit, course_id = null, exclude_updates = false }) {
       return notes
         .filter(note => note.owner_id === owner && (query === null || contains(note.content, query)) &&
+          (!exclude_updates || note.kind !== 'update') &&
           (kind === null || note.kind === kind) && (project_id === null || note.project_id === project_id) &&
           (course_id === null || note.course_id === course_id) &&
           (include_inactive || note.status === 'active'))
@@ -143,7 +152,8 @@ export function memoryRepository() {
     async updateNote(owner, id, changes, now) {
       const note = notes.find(candidate => candidate.id === id && candidate.owner_id === owner);
       if (!note) return undefined;
-      for (const field of ['content', 'kind', 'status']) if (changes[field] != null) note[field] = changes[field];
+      for (const field of ['content', 'kind', 'status', 'source_type', 'source_ref']) if (changes[field] != null) note[field] = changes[field];
+      if (Object.hasOwn(changes, 'source_date')) note.source_date = changes.source_date;
       note.updated_at = now;
       touch(owner, note.project_id, now);
       return note;

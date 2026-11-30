@@ -138,6 +138,47 @@ export async function exerciseDomainStorage(storage, createProject, owner, stran
   assert.equal((await search({ include_inactive: true })).length, 3);
   assert.equal(await storage.updateNote(stranger, decision.id, { content: 'Stolen' }, at(14)), undefined);
 
+  // Working memory: current state of a project, provenance of notes, session log entries.
+  assert.equal((await storage.get(owner, bike.id)).current_state, '');
+  assert.equal((await storage.get(owner, bike.id)).current_state_updated_at, null);
+  let state = await storage.updateProject(owner, bike.id, { current_state: 'Frame done; blocked on wheels. Next: order wheels.' }, at(14, 13));
+  assert.equal(state.current_state, 'Frame done; blocked on wheels. Next: order wheels.');
+  assert.equal(time(state.current_state_updated_at), time(at(14, 13)));
+  // Other changes, or the same text again, keep the date of the last real change of state.
+  state = await storage.updateProject(owner, bike.id, { priority: 'low' }, at(14, 14));
+  assert.equal(time(state.current_state_updated_at), time(at(14, 13)));
+  state = await storage.updateProject(owner, bike.id, { current_state: 'Frame done; blocked on wheels. Next: order wheels.' }, at(14, 15));
+  assert.equal(time(state.current_state_updated_at), time(at(14, 13)));
+  state = await storage.updateProject(owner, bike.id, { current_state: '' }, at(14, 16));
+  assert.deepEqual([state.current_state, time(state.current_state_updated_at)], ['', time(at(14, 16))]);
+  await storage.updateProject(owner, bike.id, { priority: 'high', current_state: 'Wheels ordered.' }, at(14, 17));
+  assert.equal(await storage.updateProject(stranger, bike.id, { current_state: 'Stolen' }, at(14, 17)), undefined);
+  assert.equal((await storage.get(owner, bike.id)).current_state, 'Wheels ordered.');
+
+  const plain = await storage.createNote(note({ content: 'Plain provenance' }), at(14, 18));
+  assert.deepEqual([plain.source_type, plain.source_ref, plain.source_date], ['conversation', '', null]);
+  const mail = await storage.createNote(note({ kind: 'fact', content: 'Supplier ships in 2 weeks', project_id: bike.id,
+    source_type: 'gmail', source_ref: 'msg-synthetic-123', source_date: '2030-01-13' }), at(14, 18));
+  assert.deepEqual([mail.source_type, mail.source_ref, day(mail.source_date)], ['gmail', 'msg-synthetic-123', '2030-01-13']);
+  let moved = await storage.updateNote(owner, mail.id, { source_type: 'web', source_ref: 'https://example.com/synthetic' }, at(14, 19));
+  assert.deepEqual([moved.source_type, moved.source_ref, day(moved.source_date)], ['web', 'https://example.com/synthetic', '2030-01-13']);
+  moved = await storage.updateNote(owner, mail.id, { source_date: null }, at(14, 19));
+  assert.equal(moved.source_date, null);
+  moved = await storage.updateNote(owner, mail.id, { content: 'Supplier ships in 3 weeks' }, at(14, 19));
+  assert.deepEqual([moved.source_type, moved.source_ref], ['web', 'https://example.com/synthetic']);
+  assert.equal(await storage.updateNote(stranger, mail.id, { source_ref: 'stolen' }, at(14, 19)), undefined);
+
+  for (const [hour, content] of [[20, 'Session 1: chose frame'], [21, 'Session 2: ordered wheels']]) {
+    await storage.createNote(note({ kind: 'update', content, project_id: bike.id }), at(14, hour));
+  }
+  const updates = await search({ kind: 'update', project_id: bike.id });
+  assert.deepEqual(updates.map(row => row.content), ['Session 2: ordered wheels', 'Session 1: chose frame']);
+  const withoutUpdates = await search({ project_id: bike.id, exclude_updates: true, include_inactive: true });
+  assert.equal(withoutUpdates.some(row => row.kind === 'update'), false);
+  assert.ok(withoutUpdates.some(row => row.id === mail.id));
+  assert.equal((await search({ project_id: bike.id })).filter(row => row.kind === 'update').length, 2);
+  await storage.updateNote(owner, plain.id, { status: 'inactive' }, at(14, 22));
+
   // Summary ledger: one claim per owner and day; only failures can be claimed again, three times at most.
   assert.equal(await storage.claimSummary(owner, '2030-01-15', at(15)), true);
   assert.equal(await storage.claimSummary(owner, '2030-01-15', at(15)), false);
