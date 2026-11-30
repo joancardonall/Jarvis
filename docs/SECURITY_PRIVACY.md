@@ -115,8 +115,8 @@ posen dins dels límits de la política de dades personals (D027, aprovada el 20
 ### Telegram: què surt del sistema
 
 - **Què surt:** el text del resum diari, amb **títols de tasques i projectes en text pla**,
-  s'envia a Telegram, un tercer. Telegram el pot veure i guardar. No posar-hi dades sensibles
-  (salut, credencials, dades d'altres persones).
+  s'envia a Telegram, un tercer. Telegram el pot veure i guardar. No posar-hi credencials ni
+  dades d'altres persones; les dades de salut pròpies hi poden aparèixer (D032).
 - **Token del bot = secret.** Qui el té pot enviar missatges com el bot i llegir els que se li
   envien. Només viu a `.env.telegram.json` (privat, ignorat per Git) i al gestor de secrets de
   Cloudflare; no es registra mai (forma part de l'URL de l'API de Telegram, per això no es
@@ -214,10 +214,11 @@ valors (què es pot desar, terminis) els va confirmar l'usuari el 2026-11-25 tal
 proposar. **Jarvis pot contenir dades personals reals només dins d'aquests límits;** les
 proves i els scripts de verificació continuen amb dades sintètiques.
 
-**Què s'hi pot desar:** projectes, tasques, notes i dades acadèmiques pròpies.
+**Què s'hi pot desar:** projectes, tasques, notes, dades acadèmiques pròpies i, des de D032
+(2026-11-30), **les dades de salut i entrenament pròpies** (mètriques, entrenaments, objectius).
 
 **Què no s'hi ha de desar mai:** contrasenyes, credencials o codis; dades bancàries;
-dades de salut; dades sensibles d'altres persones. Dels professors, només el que la
+dades sensibles d'altres persones. Dels professors, només el que la
 universitat ja publica (nom, grup, horari, aula). Motius: el contingut viatja cap al model
 d'IA que fa de client i, si Telegram està actiu, els títols viatgen cap a Telegram.
 
@@ -280,6 +281,7 @@ Pendents:
 - Còpies verificades sobre Neon amb el format 2, amb ubicació i xifrat decidits, abans de
   confiar-hi dades úniques.
 - OAuth Google amb scopes mínims; gestionar expiració i revocació. El connector de Codex no equival a credencials del nostre backend.
-- Dades de salut/entrenament: minimitzar accés i evitar exposició en Telegram.
+- Dades de salut/entrenament (permeses per D032): tenir-les en compte en el disseny de cada
+  bloc, perquè viatgen al client d'IA quan es consulten i a Telegram si s'inclouen al resum.
 - Accions de Calendar amb confirmació quan hi hagi ambigüitat o impacte; registrar resultats parcials.
 - Logs sense dades sensibles revisats quan s'activi observability (avui desactivada).

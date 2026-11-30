@@ -323,8 +323,8 @@ a `notes`), memòria explícita i el registre d'enviaments del resum. Queda com 
 - Operacions d'escriptura amb validació i idempotència quan correspongui.
 - No modelar tot com a `memories` genèriques: les tasques, dates i estats necessiten estructura.
 - No exposar SQL lliure via MCP.
-- No guardar contrasenyes, credencials, dades bancàries, de salut ni dades sensibles de
-  tercers (D027, aprovada).
+- No guardar contrasenyes, credencials, dades bancàries ni dades sensibles de tercers (D027,
+  aprovada). Les dades de salut i entrenament pròpies sí que es poden desar (D032).
 
 ## Pendent de decidir
 
