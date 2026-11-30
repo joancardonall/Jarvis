@@ -12,10 +12,14 @@ export const SOURCE_TYPES = ['conversation', 'gmail', 'calendar', 'drive', 'noti
 const provenance = {
   source_type: z.enum(SOURCE_TYPES).optional(),
   // A link or identifier of the original (message id, event id, file URL), to open it again if needed.
-  source_ref: text(500).optional(),
+  // Script-like or local schemes are refused: a stored reference must never become something to run.
+  source_ref: text(500).refine(value => !/^\s*(javascript|data|vbscript|file|blob):/i.test(value), 'unsafe_source_ref').optional(),
   // When the original was written, if known.
   source_date: calendarDate.optional(),
 };
+
+// A web source is a web address; other sources keep their own identifiers (message or event ids).
+const webNeedsAddress = input => input.source_type !== 'web' || !input.source_ref || /^https?:\/\//i.test(input.source_ref);
 
 export const noteInput = z.object({
   kind: z.enum(NOTE_KINDS),
@@ -25,7 +29,7 @@ export const noteInput = z.object({
   source: text(200).optional(),
   ...provenance,
   idempotency_key: idempotencyKey.optional(),
-}).strict();
+}).strict().refine(webNeedsAddress, 'web_source_needs_address');
 
 export const noteSearchInput = z.object({
   query: searchText.optional(),
@@ -45,7 +49,7 @@ export const noteUpdateInput = z.object({
   source_type: provenance.source_type,
   source_ref: provenance.source_ref,
   source_date: calendarDate.nullable().optional(),
-}).strict().refine(input => Object.keys(input).length > 1, 'nothing_to_update');
+}).strict().refine(input => Object.keys(input).length > 1, 'nothing_to_update').refine(webNeedsAddress, 'web_source_needs_address');
 
 export function noteView(row) {
   return {
@@ -87,6 +91,8 @@ export function createNoteService(repository, clock = Date.now) {
     },
     async update(owner, input) {
       const { note_id, ...changes } = parse(noteUpdateInput, input, 'invalid_note_update');
+      // Back to "said in the conversation": a reference to an external original no longer applies.
+      if (changes.source_type === 'conversation' && changes.source_ref === undefined) changes.source_ref = '';
       const row = await repository.updateNote(owner, note_id, changes, new Date(clock()));
       if (!row) throw new AppError(404, 'note_not_found');
       return noteView(row);

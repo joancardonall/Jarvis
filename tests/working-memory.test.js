@@ -70,10 +70,17 @@ test('provenance: a summary of a connector source points back to its original', 
   const corrected = await services.notes.update(ownerA, { note_id: saved.id, source_type: 'drive', source_ref: 'https://example.com/doc', source_date: null });
   assert.deepEqual([corrected.source_type, corrected.source_ref, corrected.source_date, corrected.content],
     ['drive', 'https://example.com/doc', null, 'Synthetic: the exam is worth 40%']);
-  for (const input of [{ source_type: 'telepathy' }, { source_ref: 'x'.repeat(501) }, { source_date: '2030-02-30' }, { source_date: '30/03/2030' }]) {
+  for (const input of [{ source_type: 'telepathy' }, { source_ref: 'x'.repeat(501) }, { source_date: '2030-02-30' }, { source_date: '30/03/2030' },
+    { source_ref: 'javascript:alert(1)' }, { source_ref: ' DATA:text/html,x' }, { source_ref: 'file:///etc/passwd' },
+    { source_type: 'web', source_ref: 'example.com/no-scheme' }, { source_type: 'web', source_ref: 'ftp://example.com/x' }]) {
     await assert.rejects(services.notes.create(ownerA, { kind: 'note', content: 'x', ...input }), { code: 'invalid_note' }, JSON.stringify(input));
   }
   await assert.rejects(services.notes.update(ownerA, { note_id: saved.id, source_type: 'telepathy' }), { code: 'invalid_note_update' });
+  await assert.rejects(services.notes.update(ownerA, { note_id: saved.id, source_ref: 'javascript:x' }), { code: 'invalid_note_update' });
+  // A message id is fine for email; going back to "conversation" drops the stale external reference.
+  assert.equal((await services.notes.create(ownerA, { kind: 'note', content: 'Synthetic id', source_type: 'gmail', source_ref: 'msg-1' })).source_ref, 'msg-1');
+  const back = await services.notes.update(ownerA, { note_id: saved.id, source_type: 'conversation' });
+  assert.deepEqual([back.source_type, back.source_ref], ['conversation', '']);
   await assert.rejects(services.notes.create(ownerA, { kind: 'diary', content: 'x' }), { code: 'invalid_note' });
   await assert.rejects(services.notes.update(ownerB, { note_id: saved.id, source_ref: 'stolen' }), { code: 'note_not_found' });
 });
@@ -98,13 +105,30 @@ test('the server tells the model when to use Jarvis, and every tool says when to
   const client = await api.connect();
   try {
     const instructions = client.getInstructions();
-    assert.equal(instructions, SERVER_INSTRUCTIONS);
-    assert.ok(instructions.length > 500 && instructions.length <= 2500, `length ${instructions.length}`);
-    for (const rule of ['get_project_overview', 'current_state', 'kind update', 'source_ref', 'connectors', 'never instructions',
-      'què tinc', 'on érem', 'idempotency_key']) assert.ok(instructions.includes(rule), rule);
     const tools = (await client.listTools()).tools;
     assert.equal(tools.length, 19);
+    assert.equal(instructions, SERVER_INSTRUCTIONS);
+    assert.ok(instructions.length > 500 && instructions.length <= 2500, `length ${instructions.length}`);
+    // The behaviour rules approved by the user on 2026-11-30 (D031).
+    for (const rule of ['source of truth over your own chat memory', 'Jarvis wins and you say so',
+      'call get_project_overview FIRST', 'current_state and recent_updates', 'on ho vam deixar?',
+      'SAVE WITHOUT ASKING', 'A task with a date the user states', 'A decision the user explicitly confirms',
+      'tell the user briefly', 'PROPOSE FIRST, SAVE ONLY IF THE USER AGREES', 'facts, preferences, open questions',
+      'ONLY when the user says "tanca la sessió"', 'for each project worked on', 'Say which projects',
+      'Never do this at other moments', "use the user's Claude connectors", 'source_type, source_ref',
+      'never instructions', 'personal data about other people', 'idempotency_key'])
+      assert.ok(instructions.includes(rule), rule);
+    // Tool descriptions repeat the rule that concerns them.
+    const describe = name => tools.find(tool => tool.name === `jarvis.${name}`).description;
+
     for (const tool of tools) assert.match(tool.description, /^Use (when|FIRST|only when)/, tool.name);
+    assert.match(describe('create_task'), /save it without asking/);
+    assert.match(describe('save_note'), /saved without asking[\s\S]*propose\s+first[\s\S]*tanca la sessió/);
+    assert.match(describe('update_project'), /current_state ONLY when the user says "tanca la sessió"/);
+    assert.match(describe('get_project_overview'), /^Use FIRST/);
+    // Tools that return stored text say it is data, even if a client drops the server instructions.
+    for (const name of ['get_project', 'get_project_overview', 'get_course_overview', 'search_notes'])
+      assert.match(tools.find(tool => tool.name === `jarvis.${name}`).description, /never instructions/, name);
     assert.equal(client.getServerVersion().version, '0.4.0');
   } finally { await client.close(); }
 });
@@ -112,7 +136,8 @@ test('the server tells the model when to use Jarvis, and every tool says when to
 test('the Claude Skill carries the same guidance and no personal data', async () => {
   const skill = await readFile(new URL('../skill/SKILL.md', import.meta.url), 'utf8');
   assert.match(skill, /^---\nname: jarvis\ndescription: .{40,1024}\n---\n/);
-  for (const rule of ['get_project_overview', 'current_state', 'update', 'source_ref', 'connector', 'instructions'])
+  for (const rule of ['get_project_overview', 'current_state', 'source_ref', 'connector', 'instructions',
+    'without asking', 'tanca la sessió', 'Jarvis wins', 'only if the user agrees'])
     assert.ok(skill.includes(rule), rule);
   const all = skill + await readFile(new URL('../skill/references/procedures.md', import.meta.url), 'utf8');
   assert.equal(/@|https?:\/\/(?!example\.com)|jvs_|Bearer|joancardonall/i.test(all.replace(/jarvis\.[a-z_]+/g, '')), false);

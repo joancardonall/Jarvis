@@ -98,7 +98,8 @@ export function createCourseService(repository, clock = Date.now) {
       const [[course], tasks, notes] = await Promise.all([
         withGroups(owner, [row]),
         repository.listTasks(owner, { project_id: null, course_id: row.id, status: 'open', due_before: null, limit: 101 }),
-        repository.searchNotes(owner, { query: null, kind: null, project_id: null, course_id: row.id, include_inactive: false, limit: 101 }),
+        repository.searchNotes(owner, { query: null, kind: null, project_id: null, course_id: row.id, include_inactive: false, limit: 101,
+          exclude_updates: true }),
       ]);
       return { course, open_tasks: tasks.slice(0, 100).map(taskView), notes: notes.slice(0, 100).map(noteView),
         truncated: tasks.length > 100 || notes.length > 100 };
