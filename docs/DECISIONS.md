@@ -402,3 +402,100 @@ qualificacions (fora de la visió).
 **Conseqüències:** de 13 a 19 eines MCP; migració 004; el professorat són noms de terceres
 persones: només dades públiques de la universitat. Calendar continua sent un bloc a part.
 
+
+## D029 — Agenda de Google Calendar al backend — descartada — 2026-11-30
+
+**Estat:** **descartada** el 2026-11-30 per D030. Es va implementar el 2026-11-25 a la branca
+`feat/calendar` (lectura de només lectura de Google Calendar dins del resum diari, provada amb
+Google simulat i revisada), però **mai es va fusionar ni desplegar** i no es van crear
+credencials de Google. La decisió completa i la seva documentació només existeixen en aquella
+branca, que es conserva sense fusionar com a referència.
+**Motiu del descart:** el connector de Google Calendar de Claude ja llegeix i modifica el
+calendari dins de la conversa, i el resum del matí es farà amb una tasca programada de
+Claude que combina aquest connector i Jarvis (D030). Mantenir credencials de Google al
+Worker no aportava res que el connector no faci.
+
+## D030 — Connectors primer: Jarvis és la memòria de treball de Claude — 2026-11-30
+
+**Estat:** **aprovada** per l'usuari el 2026-11-30: «Qualsevol cosa que es pugui fer amb un
+connector de Claude la fem amb el connector; tampoc volem estar fent feina inútil».
+**Context:** en revisar la definició de producte es va veure que diverses integracions
+previstes (Calendar, Gmail, Garmin) duplicaven connectors que Claude ja té i que milloren
+sols, i que el resum del matí també el pot fer Claude amb una tasca programada.
+**Decisió:**
+- **Claude és el cervell; els connectors de Claude són els ulls i les mans** (calendari,
+  correu, documents, web); **Jarvis és la memòria de treball**: estat estructurat de
+  projectes, tasques, decisions i universitat, coneixement processat amb el seu origen, i
+  regles que la IA no es pot saltar.
+- Abans de construir una integració o funcionalitat cal comprovar si un connector o una
+  funció de Claude ja la cobreix. Si sí, no es construeix.
+- **Resum del matí:** una tasca programada de Claude (*routine*) que llegeix el calendari amb
+  el connector i les tasques amb Jarvis. El Cron Trigger i Telegram (D025) continuen
+  desplegats, però el seu futur queda obert.
+- **Descartat:** integració de Google Calendar al backend (D029), integracions de Gmail i
+  Garmin al backend.
+- **Entrenaments:** Hevy no té connector, per això hi haurà una aplicació pròpia senzilla per
+  registrar entrenaments. És un bloc separat i **el seu abast encara s'ha de definir**.
+**Justificació:** menys codi a mantenir i menys credencials de tercers al servidor; Jarvis
+es concentra en el que cap connector fa: una memòria estructurada, fiable i compartida entre
+clients (Claude, ChatGPT, Codex parlen MCP).
+**Alternatives descartades:** integrar cada servei al backend (feina duplicada); substituir
+Jarvis per Notion amb el seu connector (bona interfície, però sense regles pròpies sobre les
+dades, sense idempotència i amb les dades fora del nostre control); un *second brain* de
+notes com Obsidian (serveix per pensar i escriure, no per fer seguiment de tasques i estats).
+**Conseqüències:** el roadmap perd les integracions de backend; la qualitat de Jarvis depèn
+de quan i com Claude el fa servir, que passa a ser una peça de disseny pròpia (D031).
+
+## D031 — Memòria de treball: estat del projecte, registre, procedència i guia d'ús — 2026-11-30
+
+**Estat:** **aprovada** per l'usuari el 2026-11-30 (idees 1–4 del projecte d'un amic i regles
+de comportament). **Implementada i provada localment** a la branca `feat/working-memory`;
+**no desplegada** (migració 005 no aplicada a Neon).
+**Context:** el projecte *Project Memory MCP* d'un amic (memòria de projecte en fitxers
+Markdown per a Claude) va inspirar quatre millores. El problema principal que tenia el seu
+autor és que Claude sovint no feia servir les eines quan tocava.
+**Decisió:**
+1. **Estat actual del projecte:** `projects.current_state` (fins a 2.000 caràcters) i
+   `current_state_updated_at`. Text curt «on som, què bloqueja, següent pas» que se
+   sobreescriu i que és el primer que es llegeix en reprendre.
+2. **Procedència estructurada a les notes:** `source_type` (`conversation`, `gmail`,
+   `calendar`, `drive`, `notion`, `web`, `other`), `source_ref` (enllaç o identificador, fins
+   a 500) i `source_date`. Claude processa un correu o document una vegada amb el connector,
+   desa el resum amb la referència i torna a l'original només si cal.
+3. **Registre del projecte:** tipus de nota `update` (què va passar en una sessió).
+   `get_project_overview` en retorna les 5 últimes a part (`recent_updates`).
+4. **Guia d'ús per a Claude, en tres capes:** `instructions` del servidor MCP (s'envien en
+   connectar), descripcions de les eines que comencen per «Use when…», i una *Skill* de
+   Claude a `skill/` per pujar a claude.ai.
+**Regles de comportament aprovades** (a les tres capes):
+1. Desar **sense preguntar** les tasques amb una data que diu l'usuari i les decisions que
+   confirma explícitament; després dir breument què s'ha desat.
+2. Tota la resta (fets, preferències, preguntes obertes, edicions, canvis d'estat, arxivar):
+   proposar i desar només si l'usuari hi està d'acord. Una petició directa ja és l'acord.
+3. `current_state` i la nota `update` **només** quan l'usuari diu «tanca la sessió» (o
+   «tanquem», «acabem per avui»), per a cada projecte treballat, dient quins.
+4. En reprendre («on ho vam deixar?») o nomenar un projecte: `get_project_overview` primer.
+5. Jarvis mana sobre la memòria de xat de Claude; si discrepen, guanya Jarvis i Claude ho diu.
+6. Calendari, correu i documents amb els connectors; a Jarvis només el resultat processat amb
+   `source_type`/`source_ref`.
+**Justificació:** les tres capes es reforcen perquè cap no està garantida: un client pot
+ignorar les `instructions`, la Skill s'ha de pujar a mà, i les descripcions només es llegeixen
+quan el model ja dubta d'una eina. Les regles 1 i 3 eviten els dos errors oposats: perdre
+dades importants i omplir Jarvis de soroll.
+**Què no s'ha agafat del projecte de l'amic:** fitxers al disc en lloc de base de dades (el
+Worker no té disc i perdríem les regles de la BD); sincronització automàtica amb l'API de
+Claude (de pagament i contrària a D030); token fix i túnel temporal (el nostre OAuth és més
+segur); cerca semàntica amb *embeddings* i la idea 5, «llegir només el necessari», que queda
+per més endavant.
+**Decisions de detall:** la procedència entra a l'empremta d'idempotència només si no és el
+valor per defecte, perquè els reintents de peticions antigues continuïn funcionant; repetir
+el mateix `current_state` no en mou la data; `source_ref` refusa esquemes executables
+(`javascript:`, `data:`…) i una font `web` ha de ser una adreça `http(s)`; tornar a
+`conversation` buida la referència antiga. Revisió independent feta: cap defecte de codi
+bloquejant; les correccions de seguretat de les instruccions estan aplicades.
+**Conseqüències:** migració 005, còpia format 4 (els formats 2 i 3 es continuen restaurant),
+versió 0.4.0, les mateixes 19 eines. Les instruccions **no són una frontera de seguretat**:
+els permisos els imposa el codi. Encara no s'ha verificat amb cap client real si llegeix les
+`instructions` ni si segueix les regles: cal l'avaluació manual de
+[DEVELOPMENT](DEVELOPMENT.md).
+

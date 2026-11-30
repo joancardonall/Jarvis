@@ -1,6 +1,6 @@
 # Estat actual
 
-Actualitzat: 2026-11-25. Document principal d'estat executable i evidència.
+Actualitzat: 2026-11-30. Document principal d'estat executable i evidència.
 Visió a [PRODUCT_VISION](PRODUCT_VISION.md), motius a [DECISIONS](DECISIONS.md).
 
 ## Aprovat
@@ -23,9 +23,63 @@ connexió amb Claude Code, ara disponible; només dades fictícies i pla Free.
 **Publicat i verificat:** crear i recuperar projectes amb OAuth de GitHub (D023), des de Claude
 web/app i Claude Code. **Publicat el 2026-11-25, pendent de validar amb els clients:** llistar i editar projectes,
 tasques, notes i resum diari (D024–D026). Telegram implementat però no configurat.
+**Implementat, no desplegat (D031):** estat actual del projecte, registre de sessions,
+procedència de les notes i guia d'ús per a Claude. **Principi (D030):** el que fa un connector de
+Claude no es construeix a Jarvis.
 **Desplegat el 2026-11-25, pendent de validar amb els clients:** universitat, exportació, purga
 i gestió de connexions (D027–D028). La política de dades (D027) està aprovada des del
 2026-11-25: dades reals només dins dels seus límits.
+
+## Memòria de treball (D030–D031) — implementat i provat localment; no desplegat
+
+**D030 (aprovada el 2026-11-30):** el que pot fer un connector de Claude es fa amb el
+connector; Jarvis és la memòria de treball de Claude. La integració de Google Calendar al
+backend (D029, branca `feat/calendar`, implementada el 2026-11-25) queda **descartada**: mai
+s'ha fusionat ni desplegat, i no es van crear credencials de Google.
+
+**D031 (aprovada el 2026-11-30):** branca `feat/working-memory` (surt de `main`), **no
+pujada**. No autoritzat encara: pujar la branca, migrar 005 a Neon, desplegar, fusionar.
+
+**Implementat:**
+- `current_state` i `current_state_updated_at` als projectes; `update_project` i `PATCH` els
+  accepten.
+- Tipus de nota `update` (registre de sessions); `get_project_overview` retorna les 5 últimes a
+  `recent_updates`, separades de la resta de notes.
+- Procedència estructurada a les notes (`source_type`, `source_ref`, `source_date`), amb
+  validació d'esquemes perillosos i compatibilitat de les empremtes d'idempotència antigues.
+- Guia d'ús: `instructions` del servidor MCP, descripcions «Use when…» i la Skill de `skill/`,
+  amb les sis regles de comportament aprovades per l'usuari el 2026-11-30.
+- Migració `005_working_memory.sql`, permisos per columnes, `db:verify` ampliat, còpia
+  format 4 (formats 2 i 3 restaurables), `verify-neon` ampliat, versió 0.4.0.
+
+**Revisió independent (2026-11-30):** cap defecte de codi bloquejant (migració, SQL,
+empremtes, permisos i còpia comprovats, el nom de la restricció amb una prova de concepte
+sobre PostgreSQL). Corregit: les instruccions demanaven desar contingut de connectors sense
+confirmació i no etiquetaven com a dades totes les eines que retornen text desat; `source_ref`
+acceptava esquemes executables; tornar a `conversation` deixava una referència antiga;
+l'overview d'una assignatura barrejava entrades de registre. Documentat: marxa enrere només
+endavant.
+
+**Verificat localment (2026-11-30, Node 26.13.1, PostgreSQL 17 local i descartable):**
+
+| Ordre | Resultat |
+| --- | --- |
+| `npm test` | 60/60 (55 anteriors + 5 a `tests/working-memory.test.js`), execucions repetides |
+| `npm run test:postgres` | 3/3: migració 005 sobre dades existents (valors per defecte), restriccions noves, escenari compartit |
+| `npm run test:ops` | 1/1: migracions 001–005 amb el rol runtime real, permisos negatius, còpia format 4 i restauració |
+| `npm run test:worker` | 1/1 en workerd, 19 eines |
+| `npm run check`, `npm run build` | Correctes |
+
+**No verificat:** res a Neon ni al Worker públic; `dev:verify-neon` ampliat no executat; si
+Claude web/app i Claude Code passen les `instructions` al model; si Claude segueix les regles
+(cal l'avaluació manual de 12 frases de [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031));
+la Skill i el text de preferències no s'han provat amb el compte de l'usuari.
+
+**Avaluació manual:** pendent (registrar-hi aquí els resultats).
+
+**Pendent de l'usuari:** confirmar la posada en marxa (còpia, migració 005, deploy), pujar la
+Skill i fer l'avaluació. El resum del matí amb una tasca programada de Claude i el bloc
+d'entrenaments (aplicació pròpia, Hevy no té connector) estan pendents de definir.
 
 ## Política de dades i universitat (D027–D028) — desplegat i política aprovada; clients pendents
 
@@ -389,10 +443,10 @@ La preparació Free, migració, persistència i restauració remotes de l'increm
 han quedat verificades. No cal repetir ops:provision, token, backup o restore:
 aquests scripts rebutgen sobreescriure fitxers o bases ja ocupats.
 
-**Següent pas: acabar de validar D024–D028 amb els clients reals** seguint
-[DEVELOPMENT](DEVELOPMENT.md): migracions 003 i 004, deploy i política de dades fets; falta
-provar la resta d'eines noves des de Claude web/app i Claude Code. Següent bloc: calendari,
-disseny pendent d'aprovar.
+**Següent pas: posar en marxa D031** (còpia, migració 005, deploy, Skill) quan l'usuari ho
+confirmi, i fer l'avaluació manual de 12 frases seguint
+[DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031). Després: resum del matí amb una tasca
+programada de Claude i definir el bloc d'entrenaments.
 Publicació inicial autoritzada i executada segons D021. HTTPS i `npm run dev:verify-remote` ja passen.
 No habilitar autodeploy. Dades personals reals només dins dels límits de D027.
 Guia i ordres a [DEVELOPMENT](DEVELOPMENT.md). La reconciliació documental i el
@@ -418,4 +472,7 @@ Neon, còpia format 3 i Worker desplegat (versió `2c87252d-e793-4e6a-84b5-deefe
 
 Política de dades (D027) aprovada el 2026-11-25. Pendent: provar la resta d'eines noves des
 dels clients, executar `oauth:revoke` i la purga confirmada contra Neon i activar Telegram.
-Següent bloc del [roadmap](roadmap.md): calendari, disseny pendent d'aprovar.
+El 2026-11-30, redefinició de producte (D030): connectors primer; la branca `feat/calendar`
+(D029) queda descartada sense fusionar. D031 implementada a `feat/working-memory` (no pujada,
+no desplegada), amb revisió independent aplicada. Següent: posada en marxa de D031 i
+avaluació manual; després, el [roadmap](roadmap.md).

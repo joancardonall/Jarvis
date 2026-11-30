@@ -17,6 +17,11 @@ aïllament per propietari. D027–D028 (versió 0.3.0) hi afegeix assignatures a
 grups i professorat, lliuraments com a tasques de l'assignatura, exportació de totes les
 dades i operacions de política de dades per al desenvolupador (purga del que s'ha
 descartat i gestió de connexions OAuth): 19 eines. Política de dades aprovada (D027).
+Des de D030 (2026-11-30), Jarvis és la **memòria de treball de Claude**: calendari, correu i
+documents es fan amb els connectors de Claude. D031 (versió 0.4.0, branca
+`feat/working-memory`, no desplegada) hi afegeix l'estat actual de cada projecte, un registre
+de sessions, la procedència de les notes i una guia perquè Claude sàpiga quan fer servir Jarvis
+(instruccions MCP i una Skill a `skill/`).
 
 Amb Node >=22.19.0 i npm:
 

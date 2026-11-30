@@ -1,6 +1,16 @@
 # Full de ruta orientat a experiments
 
-## Estat actual — 2026-11-25
+## Estat actual — 2026-11-30
+
+**Redefinició de producte (D030, 2026-11-30):** el que pot fer un connector de Claude es fa
+amb el connector. Jarvis és la memòria de treball de Claude. Conseqüències al roadmap: fora
+la integració de Google Calendar al backend (D029, només a la branca `feat/calendar`, mai
+desplegada), fora Gmail i Garmin al backend, el resum del matí passa a una tasca programada
+de Claude, i el bloc d'entrenaments és una aplicació pròpia amb l'abast pendent de definir.
+
+**D031 (memòria de treball: estat del projecte, registre, procedència i guia d'ús per a
+Claude):** implementada i provada localment a `feat/working-memory`; **pendent** de migrar
+(005), desplegar, pujar la Skill i fer l'avaluació manual amb Claude web.
 
 D023 (OAuth 2.1 amb GitHub per als connectors de Claude) està **desplegada i verificada**
 amb Claude web/app i amb Claude Code: crear en un xat i recuperar en un altre funciona.
@@ -19,12 +29,15 @@ dins dels límits de D027. **Pendent:** provar la resta d'eines noves des dels c
 
 Ordre dels increments que queden (segons el pla de producte):
 
-1. Acabar de validar D027–D028 amb Claude web i Claude Code reals (passos a
-   [DEVELOPMENT](DEVELOPMENT.md#política-de-dades-i-universitat--d027d028)).
-2. Google Calendar dins del resum diari (següent bloc: calendari, disseny pendent d'aprovar).
-3. Aplicació web (PWA) amb inici de sessió.
-4. Entrenaments i importació de Hevy.
-5. Garmin i Gmail, només si se'n verifica l'accés real.
+1. Posar en marxa D031 i fer l'avaluació manual de les 12 frases (passos a
+   [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031)).
+2. Acabar de validar D027–D028 amb Claude web i Claude Code reals.
+3. Resum del matí amb una tasca programada de Claude (connector de calendari + Jarvis); decidir
+   després si el Cron Trigger i Telegram es mantenen.
+4. Entrenaments: aplicació pròpia senzilla per registrar-los (Hevy no té connector); abast
+   pendent de definir.
+5. Més endavant: «llegir només el necessari» (índex lleuger a l'overview quan hi hagi moltes
+   dades) i, si cal, una vista de només lectura o exportació a Markdown en lloc d'una app web.
 
 Petits pendents: límit de peticions (rate limiter), paginació real a les
 llistes i mesura de CPU del Worker publicat.
@@ -80,22 +93,22 @@ Estat executable i verificacions a [CURRENT_STATE.md](CURRENT_STATE.md).
   acadèmic com a notes, al resum diari amb el nom de l'assignatura); **desplegat** el
   2026-11-25, pendent de validar amb clients reals.
   Sense horari estructurat ni qualificacions.
-- Accions conversacionals via connector Calendar; integració backend separada si cal per als
-  resums: **pendent** (següent increment).
+- Calendari: amb el connector de Claude, **no** amb integració pròpia (D030; la integració de
+  backend D029 es va descartar sense desplegar).
 - Gestió de dates ambigües i errors parcials.
 
 ## Fase 4 — Entrenaments
 
-- PWA ràpida: exercicis, rutines, sessions i sèries.
+- Aplicació pròpia ràpida (Hevy no té connector): exercicis, rutines, sessions i sèries.
+  **Abast pendent de definir** amb l'usuari.
 - Importació inicial opcional de l'historial Hevy.
 - Progressió i consulta per MCP.
 - Validar ús real al gimnàs i xarxa intermitent.
 
 ## Fase 5 — Garmin i ampliacions
 
-- Verificar accés real a API/dades de Garmin abans d'implementar.
-- Integrar mètriques útils, sense duplicar funcions existents.
-- Gmail, candidatures i coneixement documental segons demanda real.
+- Gmail i documents: amb els connectors de Claude, no al backend (D030).
+- Garmin: només si cal i no hi ha connector; verificar l'accés real abans d'implementar.
 
 ## No fer fins que hi hagi necessitat demostrada
 

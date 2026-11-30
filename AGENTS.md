@@ -132,19 +132,27 @@ entrenaments, integracions i seguiment proactiu per Telegram.
 
 ## Increment actual i següent tasca
 
-Desplegat (2026-11-25): OAuth amb GitHub (D023), el circuit de projectes, tasques, memòria i
-resum diari (D024–D026), i la política de dades amb exportació, purga i gestió de connexions
-(D027) i universitat (D028), fusionats a main el 2026-11-25. La política de dades (D027) està
-**aprovada** des del 2026-11-25. **Següent tasca:** validar la resta d'eines de D027–D028 amb
-els clients reals seguint `docs/DEVELOPMENT.md`. Següent bloc: calendari, disseny pendent
-d'aprovar. Publicar, pujar secrets, migrar la BD real i fusionar a main els executa o els
-confirma l'usuari.
+Desplegat (2026-11-25): OAuth amb GitHub (D023), projectes, tasques, memòria i resum diari
+(D024–D026), política de dades (D027, **aprovada**) i universitat (D028), fusionats a main.
+**Principi de producte (D030, 2026-11-30):** el que pot fer un connector de Claude es fa amb el
+connector; Jarvis és la memòria de treball de Claude. La integració de Google Calendar al
+backend (branca `feat/calendar`) està descartada. Implementat a la branca
+`feat/working-memory`, sense desplegar: estat actual del projecte, registre de sessions,
+procedència de les notes i guia d'ús per a Claude amb les regles de comportament aprovades
+(D031). **Següent tasca:** que l'usuari confirmi la posada en marxa de D031 (migració 005,
+desplegament, Skill) seguint `docs/DEVELOPMENT.md` i fer-ne l'avaluació manual. El bloc
+d'entrenaments està pendent de definir. Publicar, pujar secrets, migrar la BD real i fusionar a
+main els executa o els confirma l'usuari.
 
 Regles que s'han de mantenir en qualsevol canvi:
 - El rol del Worker no esborra mai files ni en canvia el propietari. L'esborrat definitiu
   només existeix com a ordre del desenvolupador (`npm run data:purge`).
 - Abans de desplegar: executar les proves, llegir-ne el resultat i, només llavors, desplegar
   en una ordre separada. Mai encadenar el deploy darrere d'una ordre de proves filtrada.
+- Abans de proposar una integració o funcionalitat, comprovar si un connector o una funció de
+  Claude ja la cobreix (D030). Si sí, no es construeix.
+- Les regles de comportament de Claude (D031) viuen a `src/guide.js`, a les descripcions de
+  `src/mcp.js` i a `skill/`: qualsevol canvi s'ha de fer a les tres llocs i mantenir les proves.
 - Només es poden desar dades personals reals dins dels límits de D027
   (`docs/SECURITY_PRIVACY.md`): res de contrasenyes, credencials, dades bancàries, de salut
   ni dades sensibles de tercers. Les proves, comprovacions i scripts de verificació
