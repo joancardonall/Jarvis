@@ -499,3 +499,21 @@ els permisos els imposa el codi. Encara no s'ha verificat amb cap client real si
 `instructions` ni si segueix les regles: cal l'avaluació manual de
 [DEVELOPMENT](DEVELOPMENT.md).
 
+## D032 — Dades de salut i entrenament pròpies permeses — 2026-11-30
+
+**Estat:** **aprovada** per l'usuari el 2026-11-30 («m'és igual que estiguin les meves dades de
+salut, pot estar tot»). Modifica D027. Encara no hi ha cap funcionalitat que desi aquestes dades.
+**Context:** la visió inclou que Jarvis faci d'entrenador personal amb les mètriques de salut,
+els entrenaments i els objectius de l'usuari (app d'entrenaments pròpia i dades de Garmin), i
+D027 prohibia les dades de salut.
+**Decisió:** es poden desar les dades de salut i entrenament **de l'usuari** (son, freqüència
+cardíaca, pes, activitats, entrenaments, objectius). Continuen prohibides les contrasenyes,
+credencials, dades bancàries i dades sensibles d'altres persones.
+**Justificació:** sense aquestes dades no es pot fer el seguiment d'entrenament que demana la
+visió; és informació de l'usuari, que n'accepta el risc.
+**Alternatives descartades:** limitar-ho al registre de gimnàs sense mètriques corporals (no
+permetria relacionar recuperació i rendiment).
+**Conseqüències:** la base de dades i les còpies locals contindran dades de salut; viatgen al
+client d'IA quan es consulten i a Telegram si s'inclouen al resum; cada bloc que les desi ha de
+revisar-ne l'exposició a [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
+

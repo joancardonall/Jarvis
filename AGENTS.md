@@ -154,8 +154,8 @@ Regles que s'han de mantenir en qualsevol canvi:
 - Les regles de comportament de Claude (D031) viuen a `src/guide.js`, a les descripcions de
   `src/mcp.js` i a `skill/`: qualsevol canvi s'ha de fer a les tres llocs i mantenir les proves.
 - Només es poden desar dades personals reals dins dels límits de D027
-  (`docs/SECURITY_PRIVACY.md`): res de contrasenyes, credencials, dades bancàries, de salut
-  ni dades sensibles de tercers. Les proves, comprovacions i scripts de verificació
+  (`docs/SECURITY_PRIVACY.md`): res de contrasenyes, credencials, dades bancàries ni dades
+  sensibles de tercers. Les dades de salut i entrenament pròpies sí (D032). Les proves, comprovacions i scripts de verificació
   continuen fent servir exclusivament dades sintètiques.
 
 Després es continua segons `docs/roadmap.md`. Cada funcionalitat nova necessita l'aprovació
