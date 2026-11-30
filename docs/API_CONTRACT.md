@@ -7,7 +7,9 @@ Estat de verificació a [CURRENT_STATE](CURRENT_STATE.md). Seguretat i credencia
 estan **desplegades** al Worker públic des del 2026-11-25. Les rutes d'assignatures i
 d'exportació i el camp `course_id` (D027–D028) estan **desplegades** des del 2026-11-25
 (sense token responen 401; verificades a Neon des de Node), però **pendents de validar** amb
-una connexió OAuth real pel Worker públic. API i MCP criden els
+una connexió OAuth real pel Worker públic. Els camps de D031 (`current_state`, procedència de
+les notes, tipus `update` i `recent_updates`) estan **implementats a `feat/working-memory`, no
+desplegats**. API i MCP criden els
 mateixos serveis ([MCP_CONTRACT](MCP_CONTRACT.md)), per tant validació i errors són
 idèntics.
 
@@ -22,14 +24,14 @@ JSON (`Content-Type: application/json`). No hi ha cap ruta `DELETE`.
 | POST /api/v1/projects | `name`, `description?`; capçalera `Idempotency-Key?` | 201 projecte, també en replay |
 | GET /api/v1/projects | Query `status?`, `query?`, `limit?` | 200 `{projects, truncated}` |
 | GET /api/v1/projects/{id} | UUID | 200 projecte; 404 si absent o d'un altre propietari |
-| PATCH /api/v1/projects/{id} | Almenys un de `name`, `description`, `status`, `priority`, `review_at`, `snoozed_until` | 200 projecte |
-| GET /api/v1/projects/{id}/overview | UUID | 200 `{project, open_tasks, notes, truncated}` |
+| PATCH /api/v1/projects/{id} | Almenys un de `name`, `description`, `status`, `priority`, `review_at`, `snoozed_until`, `current_state` (D031) | 200 projecte |
+| GET /api/v1/projects/{id}/overview | UUID | 200 `{project, recent_updates, open_tasks, notes, truncated}` (`recent_updates`: D031) |
 | POST /api/v1/tasks | `title`, `notes?`, `project_id?`, `course_id?`, `due_date?`, `priority?`; `Idempotency-Key?` | 201 tasca, també en replay |
 | GET /api/v1/tasks | Query `project_id?`, `course_id?`, `status?`, `due_before?`, `limit?` | 200 `{tasks, truncated}` |
 | PATCH /api/v1/tasks/{id} | Almenys un de `title`, `notes`, `status`, `priority`, `due_date`, `project_id`, `course_id` | 200 tasca |
-| POST /api/v1/notes | `kind`, `content`, `project_id?`, `course_id?`, `source?`; `Idempotency-Key?` | 201 nota, també en replay |
+| POST /api/v1/notes | `kind`, `content`, `project_id?`, `course_id?`, `source?`, `source_type?`, `source_ref?`, `source_date?` (D031); `Idempotency-Key?` | 201 nota, també en replay |
 | GET /api/v1/notes | Query `query?`, `kind?`, `project_id?`, `course_id?`, `include_inactive?`, `limit?` | 200 `{notes, truncated}` |
-| PATCH /api/v1/notes/{id} | Almenys un de `content`, `kind`, `status` | 200 nota |
+| PATCH /api/v1/notes/{id} | Almenys un de `content`, `kind`, `status`, `source_type`, `source_ref`, `source_date` (D031) | 200 nota |
 | POST /api/v1/courses | `name`, `code?`, `term?`, `notes?`; `Idempotency-Key?` | 201 assignatura, també en replay |
 | GET /api/v1/courses | Query `status?`, `query?`, `limit?` | 200 `{courses, truncated}` |
 | PATCH /api/v1/courses/{id} | Almenys un de `name`, `code`, `term`, `notes`, `status` | 200 assignatura |
@@ -52,9 +54,13 @@ cos (422): només a la capçalera. `owner_id`, `id`, dates del servidor (`create
 `snoozed_until` (sense recordatoris fins aquell dia) són dates; `null` les esborra.
 Passar a un estat que no és `paused` esborra `review_at` si no s'envia explícitament.
 Arxivar substitueix esborrar.
+`current_state` (D031): text de fins a 2.000 caràcters, «on som, què bloqueja, següent pas»; cada
+valor substitueix l'anterior i `""` el buida. Només un canvi real del text actualitza
+`current_state_updated_at`.
 
 La resposta conté `id`, `name`, `description`, `status`, `priority`, `review_at`,
-`snoozed_until`, `created_at`, `updated_at` i `last_activity_at`. No exposa propietari,
+`snoozed_until`, `created_at`, `updated_at`, `last_activity_at`, `current_state` i
+`current_state_updated_at` (D031). No exposa propietari,
 clau ni empremta. `last_activity_at` canvia en editar el projecte o en crear/editar les
 seves tasques o notes.
 
@@ -62,8 +68,10 @@ Llistat: ordenat per `last_activity_at` (més recent primer). Sense `status`, el
 s'amaguen; amb `status=archived` es veuen només aquests. `query` (1–100 caràcters) cerca
 literalment, sense distingir majúscules, a `name` i `description`; `%` i `_` no són comodins.
 
-`overview` retorna el projecte, fins a 100 tasques obertes (`open_tasks`) i fins a 100
-notes actives, amb `truncated: true` si n'hi ha més.
+`overview` retorna el projecte (amb el seu `current_state`), les 5 entrades de registre més
+recents (`recent_updates`, notes `update`, de la més nova a la més antiga; D031), fins a 100
+tasques obertes (`open_tasks`) i fins a 100 notes actives que no són del registre, amb
+`truncated: true` si n'hi ha més.
 
 ## Tasques
 
@@ -88,13 +96,21 @@ Ordre: venciment (sense data al final), després prioritat (alta primer).
 ## Notes (memòria explícita)
 
 `kind`: `decision` (decisió confirmada), `open_question` (decisió pendent), `fact`,
-`preference` o `note`. `content`: 1–4.000 caràcters, no només espais. `source`: d'on ve
+`preference`, `note` o `update` (entrada del registre d'una sessió, D031). `content`: 1–4.000 caràcters, no només espais. `source`: d'on ve
 la informació, fins a 200. `status`: `active` o `inactive`; «oblidar» és `inactive` (no
 s'esborra, es pot tornar a `active`). El projecte d'una nota no es pot canviar, ni la seva
 assignatura (`course_id`, per al context acadèmic: «l'examen val el 40%»).
 
-Resposta: `id`, `project_id`, `course_id`, `kind`, `content`, `source`, `status`,
-`created_at`, `updated_at`. Cerca: ordenada per creació (més recent primer); per defecte només actives,
+Procedència (D031): `source_type` (`conversation` per defecte, `gmail`, `calendar`, `drive`,
+`notion`, `web`, `other`), `source_ref` (enllaç o identificador, fins a 500; es refusen
+`javascript:`, `data:`, `vbscript:`, `file:` i `blob:`, i amb `source_type: web` ha de començar
+per `http://` o `https://`) i `source_date` (data; a `PATCH`, `null` l'esborra). Canviar a
+`source_type: conversation` sense enviar `source_ref` el buida. La procedència forma part de
+l'empremta d'idempotència només si no és el valor per defecte, de manera que una petició
+anterior a D031 es continua reconeixent.
+
+Resposta: `id`, `project_id`, `course_id`, `kind`, `content`, `source`, `source_type`,
+`source_ref`, `source_date`, `status`, `created_at`, `updated_at`. Cerca: ordenada per creació (més recent primer); per defecte només actives,
 `include_inactive=true` inclou les oblidades; `query` cerca literalment a `content`.
 
 ## Assignatures i grups (D028)

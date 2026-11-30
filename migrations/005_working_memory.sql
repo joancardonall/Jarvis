@@ -1,6 +1,6 @@
 BEGIN;
 
--- Working memory for Claude (D030).
+-- Working memory for Claude (D031).
 -- 1. Each project carries a short, always-current state: where we are, what blocks it and the
 --    next step. It is overwritten every time and is the first thing read when work resumes.
 ALTER TABLE projects

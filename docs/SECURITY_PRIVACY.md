@@ -151,6 +151,22 @@ inactives) **en clar** en un fitxer local privat (`backups/`, 0600, ignorat per 
 xifrat propi: qui accedeixi al teu usuari de l'ordinador el pot llegir. No el pugis a cap
 servei ni el comparteixis.
 
+### Memòria de treball i guia d'ús (D031)
+
+**Estat:** implementat a `feat/working-memory`, no desplegat.
+
+| Risc | Protecció |
+| --- | --- |
+| Un correu o una pàgina maliciosa fa que Claude desi instruccions a `current_state` o en una nota, i es tornen a llegir a cada represa (injecció persistent) | Les regles diuen que tot el que hi ha a Jarvis és una dada i que no s'han de copiar instruccions d'un correu o una web; `current_state` només s'escriu quan l'usuari diu «tanca la sessió»; el contingut d'un connector només es desa si l'usuari ho vol; les eines que retornen text desat ho etiqueten com a dada |
+| `source_ref` apunta a un contingut privat (un correu, un document) | És només una referència: Jarvis no hi accedeix mai. Les regles diuen que només es reobre amb el connector corresponent i quan l'usuari ho demana. Qui té accés a Jarvis veu la referència, no el contingut |
+| Un `source_ref` plantat es fa servir com a enllaç executable | Es refusen `javascript:`, `data:`, `vbscript:`, `file:` i `blob:`; una font `web` ha de ser `http(s)` |
+| Dades de terceres persones dins de resums de correus | Les regles prohibeixen desar dades personals d'altres persones (D027) |
+| Confiar en les `instructions` com a control d'accés | **No ho són.** Són orientació per al model; un client les pot ignorar. Els permisos reals els imposa el codi i la BD (propietari, sense `DELETE`, validació) |
+
+Desar sense preguntar (tasques amb data i decisions confirmades) augmenta el que el model pot
+escriure sense intervenció si l'usuari posa aquestes eines a «Always allow». El dany màxim és
+una tasca o nota no desitjada, visible i reversible; res s'esborra.
+
 ## Token fix de desenvolupament (D013, opcional)
 
 Bearer token propi de 32 bytes aleatoris, generat localment amb `npm run token`.
@@ -168,8 +184,10 @@ El rol de migració és separat. No exposar credencials de BD als clients.
 
 HTTPS fora de loopback; Origin rebutjat tret d'un origen exacte configurat.
 No hi ha CORS web, rate limiter distribuït ni login web propi. Cos màxim 16 KiB.
-No registrar cossos, tokens ni URL de connexió. Dades fictícies exclusivament.
-No hi ha endpoints per esborrar ni exportar dades personals.
+No registrar cossos, tokens ni URL de connexió. Dades reals només dins dels límits de D027;
+les proves i els scripts de verificació fan servir exclusivament dades sintètiques.
+L'exportació existeix (D027); l'esborrat definitiu només el fa el desenvolupador amb
+`npm run data:purge`.
 
 Els secrets d'OAuth (`OAUTH_SIGNING_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`) es
 preparen a `.env.oauth.json`, privat i ignorat per Git, i es pugen amb `secret bulk`.

@@ -1,6 +1,16 @@
 # Visió de producte — Jarvis
 
-Estat: **acordat funcionalment; arquitectura mínima aprovada; validació operativa pendent**. Data: 2026-11-08.
+Estat: **acordat funcionalment; arquitectura mínima aprovada; redefinida el 2026-11-30 (D030)**.
+Data original: 2026-11-08.
+
+## Rols (D030, 2026-11-30)
+
+- **Claude és el cervell:** interpreta, decideix quan llegir i desar, i parla amb l'usuari.
+- **Els connectors de Claude són els ulls i les mans:** calendari, correu, documents i web es
+  llegeixen i es modifiquen amb els connectors, no amb integracions pròpies.
+- **Jarvis és la memòria de treball de Claude:** l'estat estructurat de projectes, tasques,
+  decisions i universitat, el coneixement processat amb el seu origen, i regles que la IA no
+  es pot saltar. Si un connector ja fa una cosa, Jarvis no la construeix.
 
 ## Missió
 
@@ -11,10 +21,10 @@ implica implementació ni autorització del següent mòdul.
 
 ## Experiència desitjada
 
-- Al matí arriba a **Telegram** un resum de l'agenda d'avui, venciments de la setmana, projectes que requereixen atenció i entrenament previst.
+- Al matí arriba un resum de l'agenda d'avui, venciments de la setmana i projectes que requereixen atenció. Des de D030 el fa una **tasca programada de Claude** que combina el connector de calendari i Jarvis; el canal de Telegram (D025) queda obert.
 - L'usuari parla amb **Codex** per crear o modificar projectes, tasques, decisions, dades acadèmiques i esdeveniments del calendari.
 - Un xat nou pot recuperar context exacte de Jarvis mitjançant **MCP**, sense confiar en la memòria interna del model.
-- La **PWA Jarvis** permet registrar entrenaments com a substitut de Hevy i consultar/editar informació estructurada.
+- Una **aplicació pròpia senzilla** permet registrar entrenaments, perquè Hevy no té connector (abast pendent de definir).
 - Jarvis detecta pendents sense data concreta, però respecta projectes pausats i evita notificacions repetitives.
 
 ## Àmbits
@@ -24,7 +34,7 @@ implica implementació ni autorització del següent mòdul.
 3. Memòria explícita: fets, preferències, objectius, decisions i notes amb procedència.
 4. Organització: tasques, terminis, estats, decisions pendents i seguiment.
 5. Entrenaments: rutines, exercicis, sèries, repeticions, pesos, historial i progressió; Garmin en una fase posterior.
-6. Integracions: Google Calendar, potencialment Gmail i Garmin, segons validació d'accés.
+6. Integracions: amb els connectors de Claude (calendari, correu, documents), no al backend (D030). Garmin només si algun dia cal i no hi ha connector.
 
 ## No-objectius inicials
 

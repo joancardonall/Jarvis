@@ -24,6 +24,8 @@ Creada a `migrations/001_projects.sql` i ampliada a `003`:
 | review_at | date nullable: dia en què un projecte pausat torna a aparèixer (003) |
 | snoozed_until | date nullable: «no m'ho recordis fins a X» (003) |
 | last_activity_at | timestamptz NOT NULL: última edició del projecte o de les seves tasques/notes (003) |
+| current_state | varchar(2000) NOT NULL, per defecte buit: «on som, què bloqueja, següent pas»; se sobreescriu (005, D031) |
+| current_state_updated_at | timestamptz nullable: quan va canviar de veritat `current_state` (005) |
 | created_at / updated_at | timestamptz, NOT NULL, per defecte now() |
 | idempotency_key | varchar(128), nullable; format ASCII acotat |
 | request_hash | SHA-256 hexadecimal, NOT NULL; contingut canònic validat |
@@ -34,6 +36,9 @@ El replay no modifica contingut ni dates. 003 afegeix `UNIQUE (id, owner_id)`, n
 per a la clau forana composta (vegeu més avall). En canviar a un estat diferent de
 `paused`, el servei esborra `review_at`. Els projectes no s'esborren: s'arxiven.
 En aplicar 003, `last_activity_at` s'omple amb l'`updated_at` de cada projecte existent.
+`current_state_updated_at` només canvia quan el text de `current_state` canvia (enviar el
+mateix text no el mou; buidar-lo sí que compta com a canvi). Els projectes existents reben
+`current_state` buit i data nul·la en aplicar 005.
 
 ## Tasques: `tasks` (003)
 
@@ -64,9 +69,12 @@ llistats i el resum, i `(owner_id, course_id)` (004) per als lliuraments d'una a
 | owner_id | UUID NOT NULL, derivat del token |
 | project_id | UUID nullable |
 | course_id | UUID nullable; assignatura de la nota (004). No es pot canviar després |
-| kind | text: `decision` (confirmada), `open_question` (decisió pendent), `fact`, `preference`, `note` |
+| kind | text: `decision` (confirmada), `open_question` (decisió pendent), `fact`, `preference`, `note`, `update` (entrada del registre d'una sessió, 005) |
 | content | varchar(4000) NOT NULL, no buit |
-| source | varchar(200) NOT NULL, per defecte buit: d'on ve la informació |
+| source | varchar(200) NOT NULL, per defecte buit: d'on ve la informació, en text lliure |
+| source_type | text NOT NULL: `conversation` (per defecte), `gmail`, `calendar`, `drive`, `notion`, `web`, `other` (005) |
+| source_ref | varchar(500) NOT NULL, per defecte buit: enllaç o identificador de l'original (005) |
+| source_date | date nullable: quan es va escriure l'original (005) |
 | status | text: `active` (per defecte) o `inactive` |
 | created_at / updated_at | timestamptz NOT NULL |
 | idempotency_key / request_hash | com a `projects`; UNIQUE(owner_id, idempotency_key) |
@@ -75,6 +83,14 @@ llistats i el resum, i `(owner_id, course_id)` (004) per als lliuraments d'una a
 les cerques i al resum, però no s'esborra i es pot recuperar tornant-la a `active`.
 L'esborrat definitiu només el fa el desenvolupador amb la purga (vegeu
 [Cicle de vida de les dades](#cicle-de-vida-de-les-dades)).
+
+**Registre del projecte (D031).** Una nota `update` diu què va passar en una sessió de treball;
+Claude la desa quan l'usuari diu «tanca la sessió». Com que és una nota, té cerca, exportació,
+oblit i purga sense codi nou. **Procedència (D031):** quan el contingut ve d'un connector de
+Claude (un correu, un esdeveniment, un document), `source_type`, `source_ref` i `source_date`
+permeten tornar a l'original amb el connector en lloc de processar-lo de nou. Exemple: «l'examen
+val el 40%», `source_type = gmail`, `source_ref = <id del missatge>`. Els esdeveniments del
+calendari, els correus i els documents **no es copien** a Jarvis (D030).
 
 ## Assignatures: `courses` (004, D028)
 
@@ -194,9 +210,9 @@ editables.
 
 | Taula | `UPDATE` permès sobre |
 | --- | --- |
-| projects | idempotency_key, name, description, status, priority, review_at, snoozed_until, updated_at, last_activity_at |
+| projects | idempotency_key, name, description, status, priority, review_at, snoozed_until, updated_at, last_activity_at, current_state, current_state_updated_at (005) |
 | tasks | idempotency_key, title, notes, status, priority, due_date, project_id, course_id (004), completed_at, updated_at |
-| notes | idempotency_key, content, kind, status, updated_at |
+| notes | idempotency_key, content, kind, status, updated_at, source_type, source_ref, source_date (005) |
 | summary_runs | status, attempts, updated_at |
 | courses (004) | idempotency_key, name, code, term, notes, status, updated_at |
 | course_groups (004) | teacher, schedule, location, status, updated_at |
@@ -250,7 +266,7 @@ esborrat) i el llistat de connexions; `data:purge --confirm` i `oauth:revoke` s'
 només sobre PostgreSQL local. Ordres a [DEVELOPMENT](DEVELOPMENT.md) i riscos a
 [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
 
-## Còpia lògica (format 3)
+## Còpia lògica (format 4)
 
 `npm run db:backup` desa `projects`, `courses`, `course_groups`, `tasks` i `notes` en un
 fitxer nou `backups/jarvis-<data>.json` (mai en sobreescriu cap; en clar i privat);
@@ -259,7 +275,9 @@ restauració és una sola transacció: si falla, la BD queda buida. **Fora de la
 `oauth_grants` i `summary_runs`, perquè són estat operatiu; després de restaurar cal tornar
 a executar `db:migrate` i tornar a connectar els clients.
 
-El **format 2** (abans de les assignatures) encara es pot restaurar: el que es va afegir
+Des de D031 s'escriu el **format 4** (afegeix `current_state`, `current_state_updated_at` i la
+procedència de les notes). El **format 3** (abans de D031) es restaura amb els valors per
+defecte (estat buit, procedència `conversation`). El **format 2** (abans de les assignatures) encara es pot restaurar: el que es va afegir
 després pren el valor per defecte (sense assignatures, `course_id` buit). Requisit: que les
 migracions amb què es va fer la còpia existeixin sense canvis. El format 1 antic
 (`backups/projects.json`) ja no es pot restaurar. La còpia exigeix que la BD tingui totes

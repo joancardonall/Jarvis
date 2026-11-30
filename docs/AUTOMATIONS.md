@@ -76,8 +76,10 @@ avisa que el resum és parcial (`truncated`). Tot el text surt de dades desades.
 
 ## Futur (no implementat)
 
-- **Calendari** dins del resum: requereix accés backend autoritzat; no dependre del
-  connector interactiu del xat.
+- **Resum del matí amb agenda** (D030): una tasca programada de Claude que combina el
+  connector de calendari i `get_daily_summary` de Jarvis; no una integració al backend (la de
+  la branca `feat/calendar`, D029, s'ha descartat). Pendent de provar; si funciona, caldrà
+  decidir si el Cron Trigger i Telegram es mantenen.
 - **Entrenaments** planificats al resum.
 - **Telegram bidireccional**: ara el bot no llegeix ni respon missatges (no hi ha
   webhook). No es promet fins que s'implementi i s'autentiqui.

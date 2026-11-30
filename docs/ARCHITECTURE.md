@@ -11,8 +11,12 @@ l'estructura, no certifica desplegament.
   D024–D026 (migració 003 a Neon i Worker publicat el 2026-11-25, cron registrat) i
   D027–D028 (assignatures, exportació, purga, gestió de connexions i còpia format 3;
   migració 004 a Neon i Worker publicat el 2026-11-25, 19 eines).
-- **Pendent:** que els clients Claude reals es reconnectin i provin les 19 eines; Telegram
-  no està configurat.
+- **Implementat, no desplegat (D031, `feat/working-memory`):** estat actual del projecte,
+  registre de sessions, procedència de les notes i guia d'ús per a Claude (`instructions`,
+  descripcions «Use when…» i la Skill de `skill/`); migració 005.
+- **Pendent:** que els clients Claude reals provin la resta d'eines; Telegram no està
+  configurat. Des de D030, calendari, correu i documents es fan amb els connectors de Claude,
+  no amb integracions al backend.
 
 ```mermaid
 flowchart TD
@@ -54,9 +58,14 @@ hi ha secrets configurats.
   `/mcp` a `mcp.js` i la resta a `api.js`. També exporta `scheduled`, que crida el cron.
 - `src/api.js`: adaptador HTTP de les rutes `/api/v1/…` cap als serveis.
 - `src/mcp.js`: servidor i transport oficial; registre de les 19 eines sobre els mateixos serveis
-  (13 de D023–D026 i 6 de D027–D028, totes desplegades).
+  (13 de D023–D026 i 6 de D027–D028, totes desplegades). Des de D031 envia les
+  `instructions` de `src/guide.js` en connectar i cada descripció comença pel seu disparador
+  («Use when…»).
+- `src/guide.js` (D031): el text que diu al model quan llegir i quan desar a Jarvis. Es repeteix
+  a `skill/` (Skill de Claude). És orientació, no una frontera de seguretat.
 - `src/services.js`: munta tots els serveis sobre un sol repository i afegeix la vista
-  conjunta d'un projecte (`overview`) i l'**exportació** (`exportData`): tot el que Jarvis
+  conjunta d'un projecte (`overview`: estat actual, últimes 5 entrades de registre, tasques
+  obertes i notes) i l'**exportació** (`exportData`): tot el que Jarvis
   guarda del propietari, inclosos arxivats i inactius, en la mateixa forma pública.
 - `src/validation.js`: regles d'entrada compartides (UUID, prioritat, `limit`, dates de
   calendari) i càlcul de la data i l'hora de Madrid.

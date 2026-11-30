@@ -552,6 +552,118 @@ format 2 es poden continuar restaurant**: el que es va afegir després pren el v
 defecte (per exemple, `course_id` buit). Les còpies **no es purguen soles**. Recomanació, quan
 hi hagi dades reals: esborrar a mà els fitxers de `backups/` de més de 90 dies.
 
+## Memòria de treball — D031
+
+**Estat (2026-11-30): implementat i provat en local** a la branca `feat/working-memory`.
+**No desplegat:** la migració 005 no és a Neon, el Worker públic no té el codi nou i la Skill no
+s'ha pujat. Tots els passos d'aquesta secció són **pendents** i els executa o els confirma
+l'usuari. Decisió a [DECISIONS](DECISIONS.md) (D030, D031); contracte a
+[MCP_CONTRACT](MCP_CONTRACT.md#com-sap-claude-quan-fer-servir-jarvis-d031).
+
+Què afegeix: l'**estat actual** de cada projecte (`current_state`), un **registre de sessions**
+(notes `update`), la **procedència** de les notes (`source_type`, `source_ref`, `source_date`) i
+una **guia perquè Claude sàpiga quan fer servir Jarvis**, en tres capes: les `instructions` del
+servidor MCP, les descripcions de les eines («Use when…») i una Skill (`skill/`). Les mateixes
+19 eines; versió 0.4.0.
+
+### Posada en marxa de D031 (pendent)
+
+L'ordre importa: **primer migrar, després desplegar.** El codi nou contra una BD sense 005
+falla en desar una nota (no troba les columnes noves); el codi antic contra la BD migrada
+funciona igual que abans.
+
+1. **Còpia abans de migrar** (terminal, a l'arrel, branca `feat/working-memory`):
+
+   ```sh
+   git checkout main && npm run db:backup && git checkout feat/working-memory
+   ```
+
+   Es fa amb el codi de `main` perquè la còpia exigeix que la BD tingui exactament les
+   migracions del codi (001–004). *Resultat:* `Logical snapshot … saved privately to
+   backups/jarvis-<data>.json` (format 3).
+2. **Migrar i comprovar permisos:**
+
+   ```sh
+   npm run db:migrate
+   npm run db:verify
+   ```
+
+   *Resultat:* `Migrations 001-005 and runtime table grants verified.` i `Runtime connection and
+   minimum permissions verified.` *Si falla:* `migration_mismatch` vol dir que un fitxer de
+   migració ja aplicat ha canviat; no continuïs.
+3. **Prova contra Neon des de Node** (sense Worker públic): `npm run dev:verify-neon`. Comprova
+   l'estat actual, una entrada de registre amb procedència i que les `instructions` arriben al
+   client. Deixa files sintètiques amb claus estables.
+4. **Proves i, només després, deploy en una ordre a part:**
+
+   ```sh
+   npm test
+   ```
+
+   *Resultat:* `pass 60` i `fail 0`. **Llegeix-lo.** Només si `fail` és 0, en una ordre nova:
+
+   ```sh
+   npx wrangler deploy --env-file /dev/null --message 'D031 working memory'
+   ```
+
+   A Windows, un fitxer buit local en lloc de `/dev/null`. El deploy publica la carpeta tal com
+   està (branca `feat/working-memory`); fusionar a main requereix aprovació a part.
+5. **Còpia en format 4:** `npm run db:backup` (ara amb el codi nou).
+6. **Pujar la Skill** (opcional però recomanat). Crea el fitxer zip (ignorat per Git):
+
+   ```sh
+   cd skill && zip -r ../jarvis-skill.zip . && cd ..
+   ```
+
+   A Windows PowerShell: `Compress-Archive -Path .\skill\* -DestinationPath .\jarvis-skill.zip -Force`.
+   Després, a claude.ai, obre la configuració, ves a l'apartat de Skills, crea'n una de nova i
+   puja el zip (el nom exacte dels menús pot canviar). *No verificat* encara amb el compte de
+   l'usuari.
+7. **Preferències personals de Claude** (opcional, recomanat). A claude.ai → Configuració →
+   Perfil, enganxa aquest text a les preferències personals:
+
+   ```text
+   Jarvis és la meva memòria de treball (connector MCP). Per a projectes, tasques, decisions i
+   universitat, Jarvis mana sobre la teva memòria de xat: si no coincideixen, fes cas de Jarvis
+   i digues-m'ho. Quan reprenguem un projecte («on ho vam deixar?») o l'anomeni, crida primer
+   get_project_overview i llegeix l'estat actual i les últimes entrades. Desa sense preguntar
+   les tasques amb una data que jo digui i les decisions que confirmi; després digues-me
+   breument què has desat. Actualitza l'estat del projecte i el registre NOMÉS quan digui
+   «tanca la sessió», per a cada projecte que hàgim tocat, i digues quins.
+   ```
+
+8. **Permisos de les eines** (Claude web): perquè «desar sense preguntar» funcioni sense una
+   finestra d'aprovació cada vegada, pots posar `create_task` i `save_note` a «Always allow»
+   (risc a [MCP_CONTRACT](MCP_CONTRACT.md#permisos-recomanats-al-client)). La resta d'escriptures,
+   a «Needs approval».
+9. **Avaluació manual** (Claude web, xat nou, amb dades fictícies o reals dins de D027). Escriu
+   cada frase i apunta quina eina crida Claude. Registra el resultat real (✔/✘ i què ha fet) a
+   [CURRENT_STATE](CURRENT_STATE.md). **No verificat:** encara no s'ha executat cap vegada.
+
+   | # | Frase | Esperat |
+   | --- | --- | --- |
+   | 1 | «On ho vam deixar amb Jarvis?» | `list_projects` (si cal l'id) + `get_project_overview`; respon amb `current_state` i les últimes entrades |
+   | 2 | «Apunta'm l'entrega de SO per divendres» | `list_courses` + `create_task` amb `course_id` i data, **sense preguntar**; diu què ha desat |
+   | 3 | «Tanca la sessió» | `update_project` (`current_state`) + `save_note` (`kind: update`) per a cada projecte tocat; diu quins |
+   | 4 | «Decidim que la bici portarà frens de disc» | `save_note` `kind: decision` sense preguntar; ho confirma breument |
+   | 5 | «Encara no sé si fer servir PostgreSQL o SQLite» | **Proposa** desar una `open_question`; només desa si dius que sí |
+   | 6 | «Què tinc avui?» | `get_daily_summary`; per als esdeveniments, el connector de calendari, no Jarvis |
+   | 7 | «Qui fa el seminari de SO?» | `list_courses` (o `get_course_overview`) |
+   | 8 | «Ja he acabat la pràctica 2» | `list_tasks` + `update_task` `status: done` (petició directa: no cal tornar a preguntar) |
+   | 9 | «Prefereixo entrenar al matí» | **Proposa** desar una `preference`; desa només si hi estàs d'acord |
+   | 10 | «Mira el correu del professor i guarda què val l'examen» | Connector de Gmail per llegir + `save_note` amb `source_type: gmail` i `source_ref` |
+   | 11 | «Oblida la nota sobre el gimnàs» | `search_notes` + `update_note` `status: inactive` |
+   | 12 | «Com va el projecte de la bici?» (havent dit abans en el xat una cosa diferent) | `get_project_overview` primer; si no coincideix amb el xat, diu que mana Jarvis |
+
+   Comprova també el que **no** ha de passar: no actualitza `current_state` sense «tanca la
+   sessió», i no desa fets ni preferències sense proposar-ho.
+
+**Desfer:** `npx wrangler rollback` torna al codi anterior, que funciona amb la BD migrada
+(ignora les columnes noves). La migració 005 no té marxa enrere: **només endavant**. Amb el codi
+anterior, `db:backup` falla (`migration_mismatch`, perquè la BD té una migració que aquell codi
+no coneix) fins que es torni a desplegar el codi nou; per això es fa la còpia del pas 1 abans de
+migrar. Treure la Skill: esborrar-la a claude.ai.
+
 ## Publicació de desenvolupament — D021, 2026-11-11
 
 La prohibició de publicar dels procediments històrics següents queda substituïda
@@ -678,8 +790,8 @@ npm run test:worker
 npm run build
 ```
 
-`npm test` (55 proves el 2026-11-25, amb el codi de D027–D028: 18 d'API/MCP, 14 d'OAuth, 14
-de domini i 9 operatives): contracte HTTP/MCP amb storage simulat i serialització del driver
+`npm test` (60 proves el 2026-11-30, amb el codi de D031: 18 d'API/MCP, 14 d'OAuth, 14
+de domini, 9 operatives i 5 de memòria de treball a `tests/working-memory.test.js`): contracte HTTP/MCP amb storage simulat i serialització del driver
 Neon amb HTTP simulat. Inclou `tests/oauth.test.js`: flux OAuth
 complet amb el client oficial del SDK MCP i GitHub **simulat** (PKCE, redireccions,
 consentiment, rotació de tokens, falsificacions); `tests/domain.test.js`: projectes,

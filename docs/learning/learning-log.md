@@ -359,3 +359,45 @@ Preguntes de comprensió:
 3. Per què `npm test | grep pass && npx wrangler deploy` pot desplegar amb una prova fallada?
 
 Cap concepte es marca com a après sense confirmació de l'usuari.
+
+## 2026-11-30 — Connectors primer i memòria de treball (D030–D031)
+
+**Què hem fet i per què.** Hem redefinit Jarvis: Claude és el cervell, els connectors de Claude
+són els ulls i les mans, i Jarvis és la memòria de treball. Hem descartat la integració de Google
+Calendar al backend perquè el connector de Claude ja la fa. Després hem afegit quatre peces
+inspirades en el projecte d'un amic i unes regles perquè Claude sàpiga quan fer servir Jarvis.
+
+**Conceptes (amb exemples de Jarvis):**
+- **Connector vs integració pròpia:** un connector és una eina que Claude ja té per parlar amb
+  un servei (Gmail, Calendar). Una integració pròpia és codi nostre amb credencials nostres. Si
+  el connector ja ho fa, la integració és feina duplicada que s'ha de mantenir.
+- **Estat actual (`current_state`):** un text curt que se sobreescriu. Exemple: «Frens triats;
+  bloquejat per les rodes; següent pas: demanar pressupost». És el primer que llegeix Claude en
+  reprendre, i per això només s'actualitza quan dius «tanca la sessió».
+- **Registre de sessions (notes `update`):** l'estat diu on som; el registre explica com hi hem
+  arribat. Reutilitza les notes, i així hereta cerca, exportació i purga sense codi nou.
+- **Procedència:** desar d'on ve una dada (`gmail`, id del missatge, data) permet tornar a
+  l'original amb el connector en lloc de tornar-lo a llegir i resumir.
+- **`instructions` d'un servidor MCP:** un text que el servidor envia en connectar perquè el
+  model sàpiga com fer-lo servir. El client decideix si el passa al model; per això també hi ha
+  descripcions «Use when…» a cada eina i una Skill.
+- **Instruccions ≠ seguretat:** les regles orienten el model, però qui protegeix les dades és el
+  codi (propietari, sense esborrat, validació). Un text maliciós dins d'un correu pot intentar
+  contradir-les.
+- **Empremta compatible:** la procedència només entra a l'empremta d'idempotència si no és el
+  valor per defecte, perquè un reintent d'una petició feta abans de D031 es reconegui igual.
+
+**Verificat realment (2026-11-30):** `npm test` 60/60, `test:postgres` 3/3, `test:ops` 1/1 (amb
+el rol runtime real i còpia format 4), `test:worker` 1/1, check i build. Les proves comproven que
+les frases clau de les regles arriben a `initialize`. **No verificat:** res a Neon ni desplegat;
+si Claude web/app llegeix les `instructions` i si segueix les regles (avaluació manual pendent).
+
+**Preguntes de comprensió:**
+1. Per què `current_state` només s'actualitza quan dius «tanca la sessió» i no cada vegada que
+   avancem?
+2. Si el client de Claude ignorés les `instructions` del servidor, quines altres dues capes
+   continuarien dient-li quan fer servir Jarvis?
+3. Per què un `source_ref` és útil encara que Jarvis no pugui obrir mai el correu original?
+
+Cap concepte es marca com a après sense confirmació de l'usuari.
+

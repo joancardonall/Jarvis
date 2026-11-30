@@ -20,7 +20,17 @@ Usuari: «Què vam decidir de la bici?»
 
 Esperat: cerca de projectes/decisions, resposta amb dades persistides, distinció entre decisions confirmades i propostes pendents. No inventa informació absent.
 
-**Estat:** cobert (desplegat) per `list_projects`, `get_project_overview` i `search_notes` (notes `decision` vs `open_question`).
+**Estat:** cobert (desplegat) per `list_projects`, `get_project_overview` i `search_notes` (notes `decision` vs `open_question`). D031 (implementat, no desplegat) hi afegeix `current_state` i les últimes entrades del registre a l'overview, i la regla que Claude el cridi primer en reprendre.
+
+## UC-11 — Tancar una sessió de treball (D031)
+
+Usuari: «Tanca la sessió.»
+
+Esperat: per a cada projecte treballat a la conversa, Claude actualitza `current_state` (on som,
+què bloqueja, següent pas) i desa una nota `update` amb el que s'ha fet; després diu quins
+projectes ha actualitzat. En un xat nou, «on ho vam deixar?» respon a partir d'aquí.
+
+**Estat:** implementat a `feat/working-memory`; no desplegat ni provat amb Claude real.
 
 ## UC-03 — Seguiment sense data
 
@@ -38,7 +48,7 @@ Esperat: identifica l'assignatura si és inequívoca, crea tasca amb venciment, 
 
 **Estat:** cobert sense Calendar, desplegat i pendent de validar amb un client real. `list_courses` troba l'assignatura
 (pel nom o el codi) i `create_task` amb `course_id` i `due_date` crea el lliurament, que
-surt al resum diari amb el nom de l'assignatura. Falta Calendar (crear l'esdeveniment).
+surt al resum diari amb el nom de l'assignatura. L'esdeveniment, si cal, el crea Claude amb el seu connector de calendari (D030), no Jarvis.
 
 ## UC-05 — Context acadèmic
 
@@ -72,7 +82,7 @@ A l'hora configurada, un job genera resum d'agenda, tasques amb termini, project
 
 Esperat: contingut traçable a dades reals, no duplicar notificacions per reintents, indicar errors d'integració quan afectin el resum.
 
-**Estat:** parcial. `get_daily_summary` i el cron de Telegram amb registre diari (sense duplicats) estan desplegats, però Telegram no està configurat i no s'ha verificat cap enviament real; falten agenda, entrenament i avís d'integracions caigudes.
+**Estat:** parcial. `get_daily_summary` i el cron de Telegram amb registre diari (sense duplicats) estan desplegats, però Telegram no està configurat i no s'ha verificat cap enviament real. Des de D030, el resum amb agenda es farà amb una tasca programada de Claude (connector de calendari + `get_daily_summary`), no al backend; pendent de provar.
 
 ## UC-09 — Canvi de prioritat
 
