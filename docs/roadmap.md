@@ -99,8 +99,9 @@ Estat executable i verificacions a [CURRENT_STATE.md](CURRENT_STATE.md).
 
 ## Fase 4 — Entrenaments
 
-- Aplicació pròpia ràpida (Hevy no té connector): exercicis, rutines, sessions i sèries.
-  **Abast pendent de definir** amb l'usuari.
+- Aplicació pròpia ràpida (Hevy no té connector): exercicis, rutines, sessions i sèries,
+  a partir de SUPER TRACKER (només gimnàs). **Disseny proposat, pendent d'aprovar:**
+  [GYM_APP](GYM_APP.md).
 - Importació inicial opcional de l'historial Hevy.
 - Progressió i consulta per MCP.
 - Validar ús real al gimnàs i xarxa intermitent.
