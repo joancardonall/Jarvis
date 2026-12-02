@@ -100,7 +100,11 @@ export interface WorkoutSet {
   seconds?: number
   rpe?: number
   notes?: string
-  /** Checked off. Only meaningful in the in-progress workout: every set of a finished workout is done. */
+  /**
+   * Done (completed). In the in-progress workout, the checkbox. In a finished workout, a row is done exactly when it
+   * holds the values its exercise needs (src/gym/workouts.ts, hasRequiredValues). From the server: `completed_at`
+   * is set. Only done sets count anywhere and get a `completedAt`.
+   */
   done: boolean
   completedAt?: number
 }
@@ -123,6 +127,11 @@ export interface OutboxEntry {
   /** `rejected` = the server refused it. Kept and shown to the user; not retried until the user asks or edits it. */
   state: 'pending' | 'rejected'
   reason?: string
+  /**
+   * The server answered `unknown_exercise` for this revision and the app already queued the missing exercises once
+   * (src/sync/rejections.ts). A second such answer marks it rejected. Cleared by any new revision.
+   */
+  repairTried?: boolean
 }
 
 // ---------- Meta (key/value) ----------
