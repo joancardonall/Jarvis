@@ -40,9 +40,17 @@ export const WORKOUT_STATUS_VALUES = ['done', 'discarded'] as const
 export const SOURCE_VALUES = ['app', 'hevy'] as const
 export const SET_KIND_VALUES: readonly SetKind[] = ['normal', 'warmup', 'drop', 'failure']
 
-/** Lengths the app enforces on its own inputs (the contract does not fix them; kept conservative). */
+/** Lengths the app enforces on its own inputs: the server's limits (src/gym.js and migration 006). */
 export const MAX_NAME_LENGTH = 100
 export const MAX_NOTES_LENGTH = 2000
+
+/** Ranges the server accepts for set values (src/gym.js). The app clamps what the user types into them. */
+export const SET_LIMITS = { weightKg: { min: -500, max: 1000 }, reps: { min: 0, max: 1000 }, seconds: { min: 0, max: 86_400 } } as const
+/** Template limits of the server: sets per exercise and exercises per template. */
+export const MAX_TEMPLATE_SETS = 20
+export const MAX_TEMPLATE_EXERCISES = 50
+/** Rest used locally when the server has none (`rest_seconds: null`, e.g. an exercise created by the importer). */
+export const FALLBACK_REST_SECONDS = 180
 
 // ---------- Wire types ----------
 
@@ -52,7 +60,7 @@ export interface WireExercise {
   kind: ExerciseKind
   muscle_group: MuscleGroup
   secondary_muscles: MuscleGroup[] | null
-  rest_seconds: number
+  rest_seconds: number | null
   status: CatalogStatus
   updated_at: string
 }
@@ -160,7 +168,7 @@ export function validateExercise(v: unknown): WireExercise | null {
   const secondaryOk = secondary === null || (Array.isArray(secondary) && secondary.length <= MUSCLE_VALUES.length &&
     secondary.every((m) => isOneOf(m, MUSCLE_VALUES)))
   if (!isUuid(v.id) || !isNonEmptyText(v.name) || !isOneOf(v.kind, EXERCISE_KIND_VALUES) ||
-      !isOneOf(v.muscle_group, MUSCLE_VALUES) || !secondaryOk || !isInt(v.rest_seconds, 0, 86_400) ||
+      !isOneOf(v.muscle_group, MUSCLE_VALUES) || !secondaryOk || !nullable(v.rest_seconds, (x): x is number => isInt(x, 0, 86_400)) ||
       !isOneOf(v.status, CATALOG_STATUS_VALUES) || parseInstant(v.updated_at) === undefined) {
     return null
   }
@@ -196,8 +204,9 @@ export function validateTemplate(v: unknown): WireTemplate | null {
 function validateSet(v: unknown): WireSet | null {
   if (!isObj(v)) return null
   const completedOk = v.completed_at === null || parseInstant(v.completed_at) !== undefined
-  if (!isUuid(v.id) || !isUuid(v.exercise_id) || !isInt(v.exercise_order, 0, 10_000) || !isInt(v.set_number, 1, 10_000) ||
-      !isOneOf(v.kind, SET_KIND_VALUES) || !nullable(v.weight_kg, (x): x is number => isNum(x, 0, 10_000)) ||
+  if (!isUuid(v.id) || !isUuid(v.exercise_id) || !isInt(v.exercise_order, 0, 10_000) || !isInt(v.set_number, 0, 10_000) ||
+      !isOneOf(v.kind, SET_KIND_VALUES) ||
+      !nullable(v.weight_kg, (x): x is number => isNum(x, SET_LIMITS.weightKg.min, SET_LIMITS.weightKg.max)) ||
       !nullable(v.reps, (x): x is number => isInt(x, 0, 100_000)) ||
       !nullable(v.seconds, (x): x is number => isInt(x, 0, 1_000_000)) || !nullable(v.rpe, isRpe) ||
       !nullable(v.notes, (x): x is string => isText(x)) || !completedOk) {
@@ -347,7 +356,7 @@ export function exerciseFromWire(e: WireExercise): Exercise {
     kind: e.kind,
     muscleGroup: e.muscle_group,
     secondaryMuscles: optional(e.secondary_muscles),
-    restSeconds: e.rest_seconds,
+    restSeconds: e.rest_seconds ?? FALLBACK_REST_SECONDS,
     status: e.status,
     updatedAt: parseInstant(e.updated_at)!,
   }

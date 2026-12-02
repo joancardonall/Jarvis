@@ -367,3 +367,15 @@ test('G4: the same-origin Origin header is accepted only on the gym API, token a
     assert.deepEqual(await response.json(), { error: 'origin_forbidden' });
   }
 });
+
+test('a path under /gym/ that reaches the Worker is a plain 404: the app files are static assets', async () => {
+  const { request } = await setup(memoryRepository());
+  for (const path of ['/gym', '/gym/', '/gym/callback', '/gym/unknown', '/gym/assets/x.js']) {
+    const response = await request(path, { headers: { Authorization: '' } });
+    assert.equal(response.status, 404, path);
+    assert.deepEqual(await response.json(), { error: 'route_not_found' });
+    assert.equal(response.headers.get('WWW-Authenticate'), null, path);
+  }
+  // Prefix only: other paths keep their previous behaviour (here, the authentication challenge).
+  assert.equal((await request('/gymnastics', { headers: { Authorization: '' } })).status, 401);
+});

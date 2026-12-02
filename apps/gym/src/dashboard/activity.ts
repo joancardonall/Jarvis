@@ -1,31 +1,13 @@
-// Home dashboard aggregations (calendar, weekly load, streak). Pure functions over finished workouts; weeks start
-// on Monday, local time. Callers pass only finished workouts (see finishedOnly in src/gym/useGymData.ts).
+// Home calendar (month grid, Monday-first, device local time). Pure functions over finished workouts; callers pass
+// only finished workouts (see finishedOnly in src/gym/useGymData.ts). Weekly load and streak are training numbers
+// and come from the shared module (src/calc, Monday-based weeks in Europe/Madrid).
 
 import type { Workout } from '../db/schema'
-
-const DAY = 86_400_000
-
-/** Workouts have no session RPE, so their load assumes this one. */
-export const GYM_ASSUMED_RPE = 7
 
 /** Local midnight of the given day. */
 export function dayStart(t: number): number {
   const d = new Date(t)
   d.setHours(0, 0, 0, 0)
-  return d.getTime()
-}
-
-/** Monday 00:00 (local) of the week containing t. */
-export function weekStart(t: number): number {
-  const d = new Date(dayStart(t))
-  const dow = (d.getDay() + 6) % 7
-  d.setDate(d.getDate() - dow)
-  return d.getTime()
-}
-
-const addDays = (t: number, n: number) => {
-  const d = new Date(t)
-  d.setDate(d.getDate() + n)
   return d.getTime()
 }
 
@@ -83,45 +65,3 @@ export function firstActiveMonth(workouts: Finished[], now: number): { year: num
   const d = new Date(ts.length ? Math.min(...ts) : now)
   return { year: d.getFullYear(), month: d.getMonth() }
 }
-
-export interface WeekLoad {
-  start: number
-  load: number
-  sessions: number
-}
-
-/** Training load per week (minutes × assumed RPE), oldest first, ending with the current week. */
-export function weeklyLoad(workouts: Finished[], now: number, weeks = 8): WeekLoad[] {
-  const current = weekStart(now)
-  const out: WeekLoad[] = Array.from({ length: weeks }, (_, i) => ({
-    start: addDays(current, -7 * (weeks - 1 - i)),
-    load: 0,
-    sessions: 0,
-  }))
-  const idx = (t: number) => out.findIndex((w) => w.start === weekStart(t))
-  for (const w of workouts) {
-    if (!w.endedAt) continue
-    const i = idx(w.startedAt)
-    if (i < 0) continue
-    out[i].load += Math.round((w.endedAt - w.startedAt) / 60000) * GYM_ASSUMED_RPE
-    out[i].sessions++
-  }
-  return out
-}
-
-/** Consecutive weeks (including the current one if it already has a session) with at least one workout. */
-export function weekStreak(workouts: Finished[], now: number): number {
-  const active = new Set<number>()
-  for (const w of workouts) if (w.endedAt) active.add(weekStart(w.startedAt))
-  let week = weekStart(now)
-  // The current week only breaks the streak once it's over.
-  if (!active.has(week)) week = addDays(week, -7)
-  let n = 0
-  while (active.has(week)) {
-    n++
-    week = addDays(week, -7)
-  }
-  return n
-}
-
-export { DAY }

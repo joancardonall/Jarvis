@@ -4,12 +4,31 @@ import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, normalizePath, type Plugin } from 'vite'
 
 const BASE = '/gym/'
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 // Local `wrangler dev` of the Jarvis Worker.
 const LOCAL_WORKER = 'http://127.0.0.1:8787'
+
+// The only files outside apps/gym the app may use: the shared calculations at the repository root (one source of
+// truth with the coach tools, imported directly, never copied).
+const APP_ROOT = normalizePath(here('.')).replace(/\/$/, '')
+const SHARED_MODULES = [normalizePath(here('../../src/gym-calc.js')), normalizePath(here('../../src/gym-catalog.js'))]
+
+/** Fails the build if anything else from outside apps/gym (e.g. the Worker's src/) ends up in the bundle. */
+function sharedModulesOnly(): Plugin {
+  return {
+    name: 'jarvis-gym-shared-modules-only',
+    apply: 'build',
+    load(id) {
+      const file = normalizePath(id.split('?')[0])
+      if (file.startsWith('\0') || file.includes('/node_modules/') || file.startsWith(`${APP_ROOT}/`)) return null
+      if (SHARED_MODULES.includes(file)) return null
+      this.error(`The gym app may only import src/gym-calc.js and src/gym-catalog.js from outside apps/gym, not ${file}`)
+    },
+  }
+}
 
 /** Writes dist/_headers (security headers for Cloudflare static assets) next to dist/gym/. */
 function cloudflareHeaders(): Plugin {
@@ -38,9 +57,15 @@ export default defineConfig({
     },
   },
   server: {
+    // The dev server only serves the app itself and the two shared modules from outside it.
+    fs: { strict: true, allow: [APP_ROOT, ...SHARED_MODULES] },
+    // The browser talks only to the Vite origin (http://localhost:5173). The proxy must keep that Host header so the
+    // local Worker sees the same origin as the browser: then the same-origin rule and the exact gym callback
+    // (`<origin>/gym/callback` → a gym-only token) work locally exactly as in production, with no exception in the
+    // Worker. `wrangler dev` builds request.url from the Host header (checked in apps/gym/README.md).
     proxy: {
-      '/api': LOCAL_WORKER,
-      '/oauth': LOCAL_WORKER,
+      '/api': { target: LOCAL_WORKER, changeOrigin: false },
+      '/oauth': { target: LOCAL_WORKER, changeOrigin: false },
     },
   },
   plugins: [
@@ -81,6 +106,7 @@ export default defineConfig({
       },
     }),
     cloudflareHeaders(),
+    sharedModulesOnly(),
   ],
   test: {
     environment: 'node',
