@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { ChevronLeftIcon, ChevronRightIcon } from '../components/icons'
 import type { Workout } from '../db/schema'
-import { dayStart, firstActiveMonth, monthGrid, type DayCell, type WeekLoad } from './activity'
+import type { WeekLoad } from '../calc'
+import { dayStart, firstActiveMonth, monthGrid, type DayCell } from './activity'
 
 const GYM = 'var(--color-gym)'
 const EMPTY = '#15181b'

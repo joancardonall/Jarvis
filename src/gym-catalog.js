@@ -23,7 +23,7 @@
  * @property {ExerciseKind} kind
  * @property {MuscleGroup} muscle_group
  * @property {MuscleGroup[]|null} [secondary_muscles]
- * @property {number} [rest_seconds]
+ * @property {number|null} [rest_seconds] `null` when not set (the contract allows it).
  * @property {'active'|'archived'} [status]
  */
 
