@@ -48,15 +48,21 @@ Les dates són dies de calendari `YYYY-MM-DD` a Europe/Madrid; per defecte, avui
 | `jarvis.garmin_get_day` | `date?` | Recuperació d'un dia: `sleep` (durada, fases, puntuació, hores d'anar a dormir i llevar-se, son necessària), `hrv` (mitjana de la nit, mitjana setmanal, estat, línia base), `heart_rate` (repòs, mínima, màxima), `stress`, `body_battery` (mínim, màxim, carregat, gastat, últim), `respiration`, `steps`, `intensity_minutes`, `calories` |
 | `jarvis.garmin_get_trend` | `start_date`, `end_date` (màxim 28 dies) | Una fila per dia amb el més important (son en segons i puntuació, HRV de la nit i estat, FC en repòs, estrès mitjà, Body Battery màxim i mínim, passos) i `averages` del període |
 | `jarvis.garmin_list_activities` | `start_date?`, `end_date?`, `limit?` (1–50, per defecte 20) | Activitats, la més recent primer: id, nom, tipus, inici local, durada, distància, desnivell, FC mitjana i màxima, efecte aeròbic i anaeròbic, càrrega, calories |
-| `jarvis.garmin_get_activity` | `activity_id` (només dígits) | Una activitat amb el detall: el mateix més temps a cada zona de FC, cadència, potència, ritme i els parcials (`splits`) si n'hi ha |
+| `jarvis.garmin_get_activity` | `activity_id` (només dígits) | Una activitat amb el detall: el mateix més temps a cada zona de FC, cadència, potència, ritme (només per a activitats a peu: córrer, caminar, excursió; si no, `null`) i els parcials (`splits`) si n'hi ha |
 
 Peticions a Garmin per eina: `get_day` 3 (HRV, son i resum del dia, en paral·lel), `get_trend` 3
 (els tres rangs), `list_activities` 1, `get_activity` 2 (el detall i, com que el temps per zona de
-FC només surt a la llista de Garmin, les activitats d'aquell dia; si aquesta segona falla, les zones
-són `null`). Camps exactes de cada eina a [API_CONTRACT](API_CONTRACT.md#garmin-en-directe-d033).
+FC només surt a la llista de Garmin, les activitats del dia abans al dia després, buscant-hi el mateix
+id; si aquesta segona falla, les zones són `null`).
+
+**Sense resultats parcials (decisió de disseny):** si falla qualsevol de les peticions principals
+d'una eina (per exemple, una de les tres de `get_day`), tota l'eina retorna l'error. Així Claude no
+confon «Garmin no ha respost» amb «no hi ha dades». L'única excepció és la consulta de zones de
+`get_activity`, que és opcional. Camps exactes de cada eina a [API_CONTRACT](API_CONTRACT.md#garmin-en-directe-d033).
 
 Si un dia no té dades (rellotge no posat, dia futur), el bloc corresponent és `null`: no és un
-error. Les rutes HTTP equivalents són a [API_CONTRACT](API_CONTRACT.md).
+error. Els nivells d'estrès negatius (-1, -2), que Garmin fa servir per a «no mesurat», també són
+`null` (i no compten a les mitjanes); el zero és un valor real. Les rutes HTTP equivalents són a [API_CONTRACT](API_CONTRACT.md).
 
 ## Errors
 
@@ -81,7 +87,9 @@ error. Les rutes HTTP equivalents són a [API_CONTRACT](API_CONTRACT.md).
 - **Temps i mida acotats:** cada petició té temps límit i la resposta, una mida màxima.
 - **Text de Garmin = dades:** el nom d'una activitat l'escriu l'usuari; és una dada, mai una instrucció.
 - Les eines exigeixen la mateixa autenticació que la resta de Jarvis (OAuth amb GitHub, un sol
-  usuari). Un token d'abast limitat (l'app de gimnàs, G4) no les pot cridar.
+  usuari). Un token d'abast limitat (l'app de gimnàs, G4) no les ha de poder cridar: ho imposarà la
+  comprovació d'abast que arriba amb la branca del gimnàs, i **s'ha de tornar a verificar en
+  fusionar-les** (en aquesta branca encara no existeix cap token d'abast limitat).
 - Proves amb un Garmin **simulat** i dades sintètiques; la verificació amb el compte real és un
   pas manual a part.
 

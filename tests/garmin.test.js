@@ -128,8 +128,10 @@ function assertNoSecrets(outputs, tokens = []) {
 }
 
 beforeEach(() => resetGarminTokenCache());
+// Every test fails instead of hanging if a time limit stops working.
+const limited = { timeout: 10000 };
 
-test('get_day: whitelisted recovery projection, same through MCP and HTTP, fixed host and headers', async () => {
+test('get_day: whitelisted recovery projection, same through MCP and HTTP, fixed host and headers', limited, async () => {
   const env = await start();
   try {
     const day = await env.call('garmin_get_day');
@@ -162,6 +164,7 @@ test('get_day: whitelisted recovery projection, same through MCP and HTTP, fixed
     }
     for (const call of calls) {
       assert.equal(call.init.redirect, 'manual');
+      assert.equal(call.init.cache, 'no-store');
       assert.ok(call.init.signal instanceof AbortSignal);
     }
     assert.equal(env.garmin.calls.every(call => call.url.startsWith(`${HOST}/`)), true);
@@ -174,7 +177,7 @@ test('get_day: whitelisted recovery projection, same through MCP and HTTP, fixed
   } finally { await env.client.close(); }
 });
 
-test('get_day: a day without data is null blocks, not an error', async () => {
+test('get_day: a day without data is null blocks, not an error', limited, async () => {
   const day = '2030-03-11';
   const env = await start({
     [`/hrv-service/hrv/${day}`]: () => new Response(null, { status: 204 }),
@@ -197,7 +200,7 @@ test('get_day: a day without data is null blocks, not an error', async () => {
   } finally { await env.client.close(); }
 });
 
-test('get_trend: one row per day, averages only over days with the value, same through HTTP', async () => {
+test('get_trend: one row per day, averages only over days with the value, same through HTTP', limited, async () => {
   const start_date = '2030-03-01';
   const end_date = '2030-03-03';
   const env = await start({
@@ -233,7 +236,7 @@ test('get_trend: one row per day, averages only over days with the value, same t
   } finally { await env.client.close(); }
 });
 
-test('list_activities and get_activity: whitelist (no GPS, names or account ids), zones and splits', async () => {
+test('list_activities and get_activity: whitelist (no GPS, names or account ids), zones and splits', limited, async () => {
   const id = 20000000001;
   const env = await start({
     '/activitylist-service/activities/search/activities?start=0&limit=20': () => Response.json(
@@ -241,8 +244,9 @@ test('list_activities and get_activity: whitelist (no GPS, names or account ids)
     '/activitylist-service/activities/search/activities?start=0&limit=5&startDate=2030-03-01&endDate=2030-03-09': () =>
       Response.json([listedActivity(id, '2030-03-09')]),
     [`/activity-service/activity/${id}`]: () => Response.json(activityDetail(id, '2030-03-09')),
-    '/activitylist-service/activities/search/activities?start=0&limit=50&startDate=2030-03-09&endDate=2030-03-09': () =>
-      Response.json([listedActivity(id, '2030-03-09')]),
+    // Zones: from the day before to the day after, matched by id among other activities.
+    '/activitylist-service/activities/search/activities?start=0&limit=50&startDate=2030-03-08&endDate=2030-03-10': () =>
+      Response.json([{ ...listedActivity(20000000000, '2030-03-09'), hrTimeInZone_1: 1 }, listedActivity(id, '2030-03-09')]),
   });
   try {
     const { activities } = await env.call('garmin_list_activities');
@@ -271,15 +275,18 @@ test('list_activities and get_activity: whitelist (no GPS, names or account ids)
     assert.deepEqual((await env.get('/api/v1/garmin/activities?start_date=2030-03-01&end_date=2030-03-09&limit=5')).body, filtered);
     assert.deepEqual((await env.get(`/api/v1/garmin/activities/${id}`)).body, detail);
     assert.equal((await env.get('/api/v1/garmin/day/extra')).status, 404);
+    // Unknown query parameters are rejected on every Garmin route, the activity detail included.
+    for (const path of [`/api/v1/garmin/activities/${id}?foo=1`, '/api/v1/garmin/day?foo=1', '/api/v1/garmin/activities?foo=1'])
+      assert.deepEqual((await env.get(path)).body, { error: 'invalid_garmin_input' }, path);
   } finally { await env.client.close(); }
 });
 
-test('get_activity: unknown id is garmin_activity_not_found; the zones call is optional', async () => {
+test('get_activity: unknown id is garmin_activity_not_found; the zones call is optional', limited, async () => {
   const id = 30000000001;
   const env = await start({
     '/activity-service/activity/123': () => Response.json({}, { status: 404 }),
     [`/activity-service/activity/${id}`]: () => Response.json(activityDetail(id, '2030-03-09')),
-    '/activitylist-service/activities/search/activities?start=0&limit=50&startDate=2030-03-09&endDate=2030-03-09': () =>
+    '/activitylist-service/activities/search/activities?start=0&limit=50&startDate=2030-03-08&endDate=2030-03-10': () =>
       new Response('', { status: 500 }),
   });
   try {
@@ -292,7 +299,7 @@ test('get_activity: unknown id is garmin_activity_not_found; the zones call is o
   } finally { await env.client.close(); }
 });
 
-test('invalid input never reaches Garmin: dates, ranges, limits and malicious ids', async () => {
+test('invalid input never reaches Garmin: dates, ranges, limits and malicious ids', limited, async () => {
   const env = await start();
   try {
     const cases = [
@@ -331,7 +338,7 @@ test('invalid input never reaches Garmin: dates, ranges, limits and malicious id
   } finally { await env.client.close(); }
 });
 
-test('token: reused across calls, renewed with less than one hour left, and never reused for another key', async () => {
+test('token: reused across calls, renewed with less than one hour left, and never reused for another key', limited, async () => {
   let issued = 0;
   let now = NOW;
   const tokens = [];
@@ -363,7 +370,7 @@ test('token: reused across calls, renewed with less than one hour left, and neve
   } finally { await env.client.close(); }
 });
 
-test('token: a 401 on a data call gets a new token and retries once; a second 401 is garmin_key_rejected', async () => {
+test('token: a 401 on a data call gets a new token and retries once; a second 401 is garmin_key_rejected', limited, async () => {
   let issued = 0;
   const tokens = [];
   const day = '2030-03-10';
@@ -389,7 +396,7 @@ test('token: a 401 on a data call gets a new token and retries once; a second 40
   } finally { await env.client.close(); }
 });
 
-test('every Garmin failure becomes a short error code and Garmin bodies are never forwarded', async () => {
+test('every Garmin failure becomes a short error code and Garmin bodies are never forwarded', limited, async () => {
   const day = '2030-03-10';
   const hrvPath = `/hrv-service/hrv/${day}`;
   const secretBody = 'upstream-detail-that-must-not-leak';
@@ -425,28 +432,30 @@ test('every Garmin failure becomes a short error code and Garmin bodies are neve
   }
 });
 
-test('a Garmin request that takes too long is aborted and reported as garmin_unavailable', async () => {
-  // A simulated Garmin that never answers until the request is aborted by its time limit.
-  const hanging = (_url, init) => new Promise((_resolve, reject) => {
-    init.signal.addEventListener('abort', () => reject(init.signal.reason));
-  });
-  const service = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: hanging, clock: () => NOW, timeoutMs: 20 });
-  await assert.rejects(service.day(ownerA, { date: '2030-03-10' }), { code: 'garmin_unavailable' });
-  // Also when the headers arrive but the body stalls.
-  const stalled = async (url, init) => {
-    if (url.endsWith('/token')) return new Response(jwt(NOW + 24 * HOUR));
-    const body = new ReadableStream({ start(controller) {
-      controller.enqueue(new TextEncoder().encode('{"hrvSummary":'));
-      init.signal.addEventListener('abort', () => controller.error(init.signal.reason));
-    } });
-    return new Response(body);
+test('a Garmin request that takes too long is cut at its time limit, even if the runtime ignores the signal', limited, async () => {
+  const timeoutMs = 50;
+  const timed = async promise => {
+    const started = Date.now();
+    await assert.rejects(promise, { code: 'garmin_unavailable' });
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed >= timeoutMs - 5 && elapsed < timeoutMs + 500, `took ${elapsed} ms`);
   };
-  resetGarminTokenCache();
-  const slowBody = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: stalled, clock: () => NOW, timeoutMs: 20 });
-  await assert.rejects(slowBody.listActivities(ownerA, {}), { code: 'garmin_unavailable' });
+  // A simulated Garmin that never answers and never looks at the abort signal.
+  const silent = () => new Promise(() => {});
+  await timed(createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: silent, clock: () => NOW, timeoutMs })
+    .day(ownerA, { date: '2030-03-10' }));
+  // Headers arrive, then the body stalls mid-stream; the stream ignores the signal too.
+  const stalled = async url => {
+    if (url.endsWith('/token')) return new Response(jwt(NOW + 24 * HOUR));
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('[{"activityId":'));
+    } }));
+  };
+  await timed(createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: stalled, clock: () => NOW, timeoutMs })
+    .listActivities(ownerA, {}));
 });
 
-test('without GARMIN_API_KEY the rest of Jarvis works and Garmin tools say garmin_not_configured', async () => {
+test('without GARMIN_API_KEY the rest of Jarvis works and Garmin tools say garmin_not_configured', limited, async () => {
   for (const key of [null, '', 'short', `${KEY}\nInjected: header`]) {
     resetGarminTokenCache();
     const env = await start({}, { key });
@@ -464,11 +473,221 @@ test('without GARMIN_API_KEY the rest of Jarvis works and Garmin tools say garmi
   }
 });
 
-test('Garmin routes need the same authentication as the rest of Jarvis', async () => {
+test('Garmin routes need the same authentication as the rest of Jarvis', limited, async () => {
   const env = await start();
   try {
     const response = await env.api.app.fetch(new Request('http://localhost/api/v1/garmin/day'), env.api.env);
     assert.equal(response.status, 401);
     assert.equal(env.garmin.garminCalls().length, 0);
   } finally { await env.client.close(); }
+});
+
+// --- Service-level tests (simulated Garmin, no HTTP layer) -----------------------------------------
+
+// A fake Garmin for one service: `routes` maps a path (or 'token') to a handler; records every call.
+function upstream(routes) {
+  const calls = [];
+  const fetchUpstream = async (url, init) => {
+    calls.push({ url, init });
+    assert.ok(url.startsWith(`${HOST}/`), url);
+    const path = url.slice(HOST.length);
+    const handler = path.endsWith('/personal-api-key/token') ? routes.token : routes[path];
+    return handler ? handler(init) : new Response('{}', { status: 404 });
+  };
+  const tokens = () => calls.filter(call => call.url.endsWith('/token')).length;
+  return { calls, fetchUpstream, tokens };
+}
+const dayRoutes = (day, overrides = {}) => ({
+  token: () => new Response(jwt(NOW + 24 * HOUR)),
+  [`/hrv-service/hrv/${day}`]: () => new Response(null, { status: 204 }),
+  [`/sleep-service/sleep/dailySleep?date=${day}`]: () => new Response(null, { status: 204 }),
+  [`/usersummary-service/v2/dailysummaries?startDate=${day}&endDate=${day}`]: () => Response.json({ data: [] }),
+  ...overrides,
+});
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+};
+
+test('default date is today in Madrid, also around midnight', limited, async () => {
+  // Winter: Madrid is UTC+1. 22:30Z is still 23:30 on the 10th; 23:30Z is already 00:30 on the 11th.
+  for (const [instant, expected] of [['2030-01-10T22:30:00Z', '2030-01-10'], ['2030-01-10T23:30:00Z', '2030-01-11'],
+    ['2030-07-10T21:30:00Z', '2030-07-10'], ['2030-07-10T22:30:00Z', '2030-07-11']]) {
+    resetGarminTokenCache();
+    const fake = upstream(dayRoutes(expected));
+    const service = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => Date.parse(instant) });
+    assert.equal((await service.day(ownerA)).date, expected, instant);
+    assert.ok(fake.calls.some(call => call.url.endsWith(`/hrv-service/hrv/${expected}`)), instant);
+  }
+});
+
+test('token: a failed exchange is not cached; the next call exchanges again and succeeds', limited, async () => {
+  let attempt = 0;
+  const fake = upstream(dayRoutes('2030-03-10', {
+    token: () => (++attempt === 1 ? new Response('', { status: 503 }) : new Response(jwt(NOW + 24 * HOUR))),
+  }));
+  const service = () => createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => NOW });
+  await assert.rejects(service().day(ownerA, { date: '2030-03-10' }), { code: 'garmin_unavailable' });
+  assert.equal((await service().day(ownerA, { date: '2030-03-10' })).date, '2030-03-10');
+  assert.equal(fake.tokens(), 2);
+});
+
+test('token: concurrent 401s of one call share a single refresh', limited, async () => {
+  const day = '2030-03-10';
+  let issued = 0;
+  const first = jwt(NOW + 24 * HOUR, 1);
+  const rejectFirst = init => (init.headers.Authorization === `Bearer ${first}` ? new Response('', { status: 401 }) : null);
+  const fake = upstream(dayRoutes(day, {
+    token: () => new Response(jwt(NOW + 24 * HOUR, ++issued)),
+    [`/hrv-service/hrv/${day}`]: init => rejectFirst(init) ?? new Response(null, { status: 204 }),
+    [`/sleep-service/sleep/dailySleep?date=${day}`]: init => rejectFirst(init) ?? new Response(null, { status: 204 }),
+    [`/usersummary-service/v2/dailysummaries?startDate=${day}&endDate=${day}`]: init => rejectFirst(init) ?? Response.json({ data: [] }),
+  }));
+  const service = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => NOW });
+  assert.equal((await service.day(ownerA, { date: day })).hrv, null);
+  assert.equal(fake.tokens(), 2); // the first token, then one shared refresh for the three 401s
+  assert.equal(fake.calls.length, 2 + 6);
+});
+
+test('token: a stuck exchange in one request never blocks another request', limited, async () => {
+  // The first request's exchange never settles and ignores its signal (as a cancelled request in
+  // workerd might). Only its own time limit ends it.
+  const stuck = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: () => new Promise(() => {}),
+    clock: () => NOW, timeoutMs: 1500 });
+  const abandoned = stuck.day(ownerA, { date: '2030-03-10' });
+  abandoned.catch(() => {});
+  const fake = upstream(dayRoutes('2030-03-10'));
+  const healthy = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => NOW });
+  const started = Date.now();
+  assert.equal((await healthy.day(ownerA, { date: '2030-03-10' })).date, '2030-03-10');
+  assert.ok(Date.now() - started < 500, 'the second request waited for the first one');
+  await assert.rejects(abandoned, { code: 'garmin_unavailable' });
+});
+
+test('token: an exchange that finishes after the key was renewed does not replace the new key\'s token', limited, async () => {
+  const env = { GARMIN_API_KEY: KEY };
+  const renewed = `${KEY}-renewed`;
+  const slow = deferred();
+  const fake = upstream(dayRoutes('2030-03-10', {
+    token: async init => (init.headers.Authorization === `ApiKey ${KEY}` ? slow.promise : new Response(jwt(NOW + 24 * HOUR, 2))),
+  }));
+  const service = () => createGarminService(env, { fetchUpstream: fake.fetchUpstream, clock: () => NOW });
+  const old = service().day(ownerA, { date: '2030-03-10' });
+  await new Promise(resolve => setImmediate(resolve)); // the old key's exchange is in flight
+  env.GARMIN_API_KEY = renewed;
+  await service().day(ownerA, { date: '2030-03-10' }); // the new key gets and caches its token
+  slow.resolve(new Response(jwt(NOW + 24 * HOUR, 1)));
+  await old;
+  const before = fake.tokens();
+  await service().day(ownerA, { date: '2030-03-10' });
+  assert.equal(fake.tokens(), before, 'the new key\'s cached token was replaced by the old key\'s one');
+});
+
+test('token: lifetime is clamped (an expired or far-future exp)', limited, async () => {
+  let now = NOW;
+  let exp = NOW - HOUR; // already expired by the claim (for example clock skew)
+  const fake = upstream(dayRoutes('2030-03-10', { token: () => new Response(jwt(exp)) }));
+  const service = () => createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => now });
+  await service().day(ownerA, { date: '2030-03-10' });
+  now += 5 * 60000;
+  await service().day(ownerA, { date: '2030-03-10' });
+  assert.equal(fake.tokens(), 1, 'an expired exp must not cause an exchange on every call');
+  now += 6 * 60000;
+  await service().day(ownerA, { date: '2030-03-10' });
+  assert.equal(fake.tokens(), 2);
+  // An exp one year away is trusted for 24 h at most: renewed once less than one hour of those is left.
+  resetGarminTokenCache();
+  exp = now + 365 * 24 * HOUR;
+  const start = now;
+  await service().day(ownerA, { date: '2030-03-10' });
+  now = start + 22 * HOUR;
+  await service().day(ownerA, { date: '2030-03-10' });
+  assert.equal(fake.tokens(), 3);
+  now = start + 23 * HOUR + 60000;
+  await service().day(ownerA, { date: '2030-03-10' });
+  assert.equal(fake.tokens(), 4);
+});
+
+test('projection: negative stress is "no data", zero is a value; HRV is null only without any value', limited, async () => {
+  const day = '2030-03-10';
+  const summary = { ...dailySummary(day, 48), stress: { avgLevel: -1, maxLevel: -2, qualifier: 'UNKNOWN' } };
+  const fake = upstream(dayRoutes(day, {
+    [`/hrv-service/hrv/${day}`]: () => Response.json({ hrvSummary: { calendarDate: day, weeklyAvg: 55, lastNightAvg: null,
+      status: 'NONE', baseline: { balancedLow: 50, balancedUpper: 62 } } }),
+    [`/usersummary-service/v2/dailysummaries?startDate=${day}&endDate=${day}`]: () => Response.json({ data: [summary] }),
+  }));
+  const service = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => NOW });
+  const result = await service.day(ownerA, { date: day });
+  assert.deepEqual([result.stress.avg_level, result.stress.max_level], [null, null]);
+  assert.deepEqual(result.hrv, { last_night_avg_ms: null, last_night_5min_high_ms: null, weekly_avg_ms: 55, status: 'NONE',
+    baseline_low_ms: 50, baseline_high_ms: 62 });
+
+  // Trend: -1 is ignored by the averages, 0 counts as a real value.
+  resetGarminTokenCache();
+  const [a, b, c] = ['2030-03-01', '2030-03-02', '2030-03-03'];
+  const withStress = (date, avgLevel) => ({ ...dailySummary(date, 50), stress: { avgLevel }, bodyBattery: { minValue: 0, maxValue: 0 },
+    movement: { steps: { value: 0 } } });
+  const trendFake = upstream({
+    token: () => new Response(jwt(NOW + 24 * HOUR)),
+    [`/hrv-service/hrv/daily/${a}/${c}`]: () => Response.json({ hrvSummaries: [] }),
+    [`/sleep-service/sleep/dailySleepSummariesByDate?startDate=${a}&endDate=${c}`]: () => Response.json([]),
+    [`/usersummary-service/v2/dailysummaries?startDate=${a}&endDate=${c}`]: () => Response.json({ data:
+      [withStress(a, 0), withStress(b, -1), withStress(c, 40)] }),
+  });
+  const trend = await createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: trendFake.fetchUpstream, clock: () => NOW })
+    .trend(ownerA, { start_date: a, end_date: c });
+  assert.deepEqual(trend.days.map(day => day.stress_avg), [0, null, 40]);
+  assert.equal(trend.averages.stress_avg, 20);
+  assert.deepEqual([trend.averages.body_battery_min, trend.averages.body_battery_max, trend.averages.steps], [0, 0, 0]);
+});
+
+test('projection: hostile or unexpected Garmin JSON never throws or leaks', limited, async () => {
+  const day = '2030-03-10';
+  const hostileSummary = '{"data":[{"__proto__":{"polluted":true},"calendarDate":"2030-03-10","heartRate":{"restingValue":"48",' +
+    '"minValue":1e400},"stress":{"avgLevel":"30","qualifier":"BAL ANCED"},"movement":{"steps":"9876"},"calories":[1,2]}]}';
+  const fake = upstream(dayRoutes(day, {
+    [`/hrv-service/hrv/${day}`]: () => Response.json({ hrvSummary: 'not an object' }),
+    [`/sleep-service/sleep/dailySleep?date=${day}`]: () => Response.json({ sleepTimeSeconds: 100,
+      sleepStartTimestampLocal: 1e300, sleepEndTimestampLocal: -9e15, sleepScores: { overall: { qualifierKey: 'X'.repeat(41) } } }),
+    [`/usersummary-service/v2/dailysummaries?startDate=${day}&endDate=${day}`]: () => new Response(hostileSummary),
+    '/activitylist-service/activities/search/activities?start=0&limit=20': () => Response.json([
+      { activityId: 'abc' }, null, 7, { activityId: 5, activityName: { x: 1 }, activityType: { typeKey: 'running; rm -rf' },
+        startTimeLocal: 12, duration: '60' },
+      { activityId: 6, activityName: `A​B‮CD\u{E0041}E\u0007F`, activityType: { typeKey: 'cycling' } }]),
+  }));
+  const service = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => NOW });
+  const result = await service.day(ownerA, { date: day });
+  assert.equal(result.hrv, null);
+  assert.deepEqual([result.sleep.duration_seconds, result.sleep.start_local, result.sleep.end_local, result.sleep.score_qualifier],
+    [100, null, null, null]);
+  assert.deepEqual(result.heart_rate, { resting_bpm: null, min_bpm: null, max_bpm: null });
+  assert.deepEqual([result.stress.avg_level, result.stress.qualifier, result.steps, result.calories], [null, null, null, null]);
+  assert.equal(JSON.stringify(result).includes('polluted'), false);
+  assert.equal({}.polluted, undefined);
+  const { activities } = await service.listActivities(ownerA, {});
+  assert.deepEqual(activities.map(item => [item.id, item.name, item.type, item.start_local, item.duration_seconds]),
+    [['5', null, null, null, null], ['6', 'ABCDE F', 'cycling', null, null]]);
+});
+
+test('get_activity: pace only on foot; zones null when the list has other ids or nothing', limited, async () => {
+  const id = 40000000001;
+  const ride = { ...activityDetail(id, '2030-03-09'), activityTypeDTO: { typeKey: 'road_biking' } };
+  let list = [listedActivity(40000000002, '2030-03-09')];
+  const fake = upstream({
+    token: () => new Response(jwt(NOW + 24 * HOUR)),
+    [`/activity-service/activity/${id}`]: () => Response.json(ride),
+    '/activitylist-service/activities/search/activities?start=0&limit=50&startDate=2030-03-08&endDate=2030-03-10': () => Response.json(list),
+  });
+  const service = createGarminService({ GARMIN_API_KEY: KEY }, { fetchUpstream: fake.fetchUpstream, clock: () => NOW });
+  const detail = await service.activity(ownerA, { activity_id: String(id) });
+  assert.equal(detail.type, 'road_biking');
+  assert.equal(detail.avg_pace_seconds_per_km, null);
+  assert.deepEqual(detail.splits.map(split => split.avg_pace_seconds_per_km), [null]);
+  assert.equal(detail.avg_speed_mps, 3.33);
+  assert.equal(detail.hr_zones_seconds, null); // the list only had another activity
+  list = [];
+  assert.equal((await service.activity(ownerA, { activity_id: String(id) })).hr_zones_seconds, null);
+  list = null;
+  assert.equal((await service.activity(ownerA, { activity_id: String(id) })).hr_zones_seconds, null);
 });

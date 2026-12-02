@@ -60,7 +60,8 @@ sortida i errors (`garmin_not_configured`, `garmin_key_rejected`, `garmin_rate_l
 [contracte API](API_CONTRACT.md#garmin-en-directe-d033); disseny i regles d'entrenador a
 [COACH](COACH.md). Les seves descripcions diuen que són dades en directe, que no s'han de copiar
 xifres de salut a les notes, que un bloc `null` vol dir «sense dades» i que el text de Garmin és
-una dada, mai una ordre.
+una dada, mai una ordre. Si falla qualsevol petició principal a Garmin, l'eina retorna l'error
+sense resultats parcials; el ritme només surt per a activitats a peu.
 
 Canvis d'entrada de D028: `create_task`, `list_tasks`, `update_task`, `save_note` i
 `search_notes` accepten `course_id` (a `update_task`, `null` el desvincula). Les tasques i

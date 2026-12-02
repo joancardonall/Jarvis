@@ -12,7 +12,10 @@ const TIMEOUT_MS = 10000;
 const MAX_RESPONSE_BYTES = 1048576; // 1 MiB: a 28-day range or an activity with splits is far smaller
 const MAX_TOKEN_BYTES = 8192;
 const REFRESH_MARGIN_MS = 3600000; // renew the token when less than one hour remains
-const FALLBACK_TOKEN_LIFETIME_MS = 24 * 3600000; // Garmin's tokens last 24 h
+const MAX_TOKEN_LIFETIME_MS = 24 * 3600000; // Garmin's tokens last 24 h; a longer `exp` is not trusted
+// A token whose `exp` is already past or close (clock skew) is still used for at least 10 minutes,
+// so it does not cause a new exchange on every call; a 401 replaces it sooner if Garmin rejects it.
+const MIN_TOKEN_USE_MS = 10 * 60000;
 const MAX_TREND_DAYS = 28;
 const MAX_SPLITS = 20;
 const DAY_MS = 86400000;
@@ -34,24 +37,26 @@ export const garminActivityListInput = z.object({
 export const garminActivityInput = z.object({ activity_id: z.string().regex(/^[0-9]{1,20}$/) }).strict();
 
 // --- Token cache --------------------------------------------------------------------------------
-// Lives in the Worker's memory only (never in the database). It remembers which key produced the
-// token, so a renewed key never reuses a token obtained with the old one.
+// Lives in the Worker's memory only (never in the database) and is shared by the requests of one
+// Worker instance. It remembers which key produced the token, so a renewed key never reuses a token
+// obtained with the old one. Only finished values are kept here, never a pending promise: in workerd
+// a promise started by a cancelled request may never settle and would block every later request.
 let tokenCache = null; // { key, token, expiresAt }
-let pendingToken = null; // { key, promise }: parallel calls share one token request
 
 export function resetGarminTokenCache() {
   tokenCache = null;
-  pendingToken = null;
 }
 
 // The token is a JWT; its `exp` claim (seconds) says when it expires. Nothing else is read from it.
+// The usable lifetime is kept between MIN_TOKEN_USE_MS (after the refresh margin) and 24 hours.
 function tokenExpiry(token, now) {
+  let exp = null;
   try {
     const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const exp = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '='))).exp;
-    if (Number.isFinite(exp)) return exp * 1000;
+    exp = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '='))).exp;
   } catch { /* unreadable claim: assume the documented lifetime */ }
-  return now + FALLBACK_TOKEN_LIFETIME_MS;
+  const lifetime = Number.isFinite(exp) ? exp * 1000 - now : MAX_TOKEN_LIFETIME_MS;
+  return now + Math.min(MAX_TOKEN_LIFETIME_MS, Math.max(REFRESH_MARGIN_MS + MIN_TOKEN_USE_MS, lifetime));
 }
 
 // --- Small helpers for the projection ----------------------------------------------------------
@@ -64,37 +69,44 @@ function number(value, decimals = 0) {
   return Math.round(value * factor) / factor;
 }
 const fromMillis = value => (number(value) === null ? null : Math.round(value / 1000));
+// Garmin uses negative stress levels (-1, -2) for "not measured". Zero is a real value.
+const level = value => (number(value) === null || value < 0 ? null : number(value));
 // Short code-like values chosen by Garmin (status, type keys).
-const code = value => (typeof value === 'string' && /^[A-Za-z0-9_ -]{1,60}$/.test(value) ? value : null);
+const code = value => (typeof value === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(value) ? value : null);
 // Text the user typed in Garmin (an activity name): one line, bounded. It is data, never instructions.
+// Control characters become spaces; invisible format, private-use and tag characters are removed.
 function shortText(value, max = 120) {
   if (typeof value !== 'string') return null;
-  const line = Array.from(value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
+  const line = Array.from(value.replace(/\p{Cc}/gu, ' ').replace(/[\p{Cf}\p{Co}\u{E0000}-\u{E007F}]/gu, '')
+    .replace(/\s+/g, ' ').trim());
   return line.length > max ? `${line.slice(0, max - 1).join('')}…` : line.join('');
 }
 // Garmin "local" sleep timestamps are epoch milliseconds of the local wall-clock time.
-const localFromMillis = value => (number(value) === null ? null : new Date(value).toISOString().slice(0, 19));
+// A value outside the range a Date can hold is null, never an exception.
+function localFromMillis(value) {
+  if (number(value) === null) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 19);
+}
 // Activity start times come as "YYYY-MM-DD HH:MM:SS" in local time.
 function localTime(value) {
   const match = typeof value === 'string' && value.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
   return match ? `${match[1]}T${match[2]}` : null;
 }
-// Seconds per kilometre from metres per second (meaningful for running and walking).
-const pace = speed => (number(speed) === null || speed <= 0 ? null : Math.round(1000 / speed));
+// Seconds per kilometre from metres per second. Only meaningful on foot (running, walking, hiking):
+// for a ride or a swim it is null.
+const onFoot = type => typeof type === 'string' && /run|walk|hik/.test(type);
+const pace = (speed, type) => (!onFoot(type) || number(speed) === null || speed <= 0 ? null : Math.round(1000 / speed));
 const average = values => {
   const present = values.filter(value => value !== null);
   return present.length ? present.reduce((sum, value) => sum + value, 0) / present.length : null;
 };
-// Steps: in the daily summary `movement.steps` is an object; read its value defensively.
-function steps(movement) {
-  const value = object(movement).steps;
-  if (typeof value === 'number') return number(value);
-  return number(object(value).value);
-}
+// Steps: in the daily summary they are `movement.steps.value`.
+const steps = movement => number(object(object(movement).steps).value);
 
 // --- Projections (whitelist: only these fields ever leave the Worker) -----------------------------
 function sleepView(raw) {
-  const sleep = isObject(raw?.dailySleepDTO) ? raw.dailySleepDTO : object(raw);
+  const sleep = object(raw);
   if (number(sleep.sleepTimeSeconds) === null) return null;
   const scores = object(sleep.sleepScores);
   return {
@@ -116,10 +128,11 @@ function sleepView(raw) {
   };
 }
 
+// Null only when Garmin gives none of the values (a night without a reading can still have a weekly average).
 function hrvView(summary) {
-  if (!isObject(summary) || number(summary.lastNightAvg) === null) return null;
+  if (!isObject(summary)) return null;
   const baseline = object(summary.baseline);
-  return {
+  const view = {
     last_night_avg_ms: number(summary.lastNightAvg),
     last_night_5min_high_ms: number(summary.lastNight5MinHigh),
     weekly_avg_ms: number(summary.weeklyAvg),
@@ -127,6 +140,7 @@ function hrvView(summary) {
     baseline_low_ms: number(baseline.balancedLow),
     baseline_high_ms: number(baseline.balancedUpper),
   };
+  return Object.values(view).every(value => value === null) ? null : view;
 }
 
 // The wellness blocks of one daily summary; each block is null when Garmin has nothing for it.
@@ -136,7 +150,7 @@ function wellnessView(raw) {
   return {
     heart_rate: block('heartRate', value => ({ resting_bpm: number(value.restingValue), min_bpm: number(value.minValue),
       max_bpm: number(value.maxValue) })),
-    stress: block('stress', value => ({ avg_level: number(value.avgLevel), max_level: number(value.maxLevel),
+    stress: block('stress', value => ({ avg_level: level(value.avgLevel), max_level: level(value.maxLevel),
       qualifier: code(value.qualifier), rest_seconds: fromMillis(value.restDurationInMillis),
       low_seconds: fromMillis(value.lowStressDurationInMillis), medium_seconds: fromMillis(value.mediumStressDurationInMillis),
       high_seconds: fromMillis(value.highStressDurationInMillis) })),
@@ -188,7 +202,7 @@ function zones(item) {
     : Object.fromEntries(values.map((value, index) => [`zone_${index + 1}`, value]));
 }
 
-function splitView(split) {
+function splitView(split, type) {
   return {
     type: code(split.splitType),
     count: number(split.noOfSplits),
@@ -197,14 +211,15 @@ function splitView(split) {
     elevation_gain_meters: number(split.elevationGain),
     avg_hr_bpm: number(split.averageHR),
     max_hr_bpm: number(split.maxHR),
-    avg_pace_seconds_per_km: pace(split.averageSpeed),
+    avg_pace_seconds_per_km: pace(split.averageSpeed, type),
   };
 }
 
 function activityDetailView(raw, id, listEntry) {
   const summary = object(raw.summaryDTO);
+  const type = code(object(raw.activityTypeDTO).typeKey);
   return {
-    ...activityFields(id, raw.activityName, object(raw.activityTypeDTO).typeKey, summary),
+    ...activityFields(id, raw.activityName, type, summary),
     moving_duration_seconds: number(summary.movingDuration),
     elevation_loss_meters: number(summary.elevationLoss),
     min_hr_bpm: number(summary.minHR),
@@ -215,8 +230,8 @@ function activityDetailView(raw, id, listEntry) {
     max_power_watts: number(summary.maxPower),
     normalized_power_watts: number(summary.normalizedPower),
     avg_speed_mps: number(summary.averageSpeed, 2),
-    avg_pace_seconds_per_km: pace(summary.averageSpeed),
-    splits: list(raw.splitSummaries).filter(isObject).slice(0, MAX_SPLITS).map(splitView),
+    avg_pace_seconds_per_km: pace(summary.averageSpeed, type),
+    splits: list(raw.splitSummaries).filter(isObject).slice(0, MAX_SPLITS).map(split => splitView(split, type)),
   };
 }
 
@@ -232,47 +247,39 @@ export function createGarminService(env, { fetchUpstream = (...args) => fetch(..
     return key;
   }
 
-  // One HTTPS call to the fixed host. Redirects are never followed and every call has a time limit.
-  // Network errors become a short code: the key, the token and Garmin's body never reach an error.
-  async function send(method, path, authorization, accept) {
-    try {
-      return await fetchUpstream(`${GARMIN_HOST}${path}`, {
-        method, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
-        headers: { Accept: accept, Authorization: authorization },
-      });
-    } catch {
-      throw new AppError(502, 'garmin_unavailable');
-    }
+  // Parallel calls of this service (one HTTP or MCP request) share one token exchange. It lives here,
+  // per request, and not at module level (see the token cache above).
+  let pendingToken = null; // { key, promise }
+
+  // Rejects when the time limit expires, whatever the runtime does with the fetch signal.
+  function deadline(signal) {
+    const expired = new Promise((_resolve, reject) => {
+      const fail = () => reject(new AppError(502, 'garmin_unavailable'));
+      if (signal.aborted) fail();
+      else signal.addEventListener('abort', fail, { once: true });
+    });
+    expired.catch(() => {}); // only ever observed through Promise.race
+    return expired;
   }
 
-  // Garmin's error bodies are never read or forwarded: only the status code is used.
-  const discard = response => response.body?.cancel().catch(() => {});
-
-  // Reads the body with a size limit. Returns '' for an empty body.
-  async function readText(response, maxBytes) {
-    const declared = Number(response.headers.get('Content-Length'));
-    if (declared > maxBytes) {
-      await discard(response);
-      throw new AppError(502, 'garmin_unavailable');
-    }
+  // Reads the body with a size limit, racing every chunk against the time limit. '' for an empty body.
+  async function readText(response, maxBytes, expired) {
     const reader = response.body?.getReader();
     if (!reader) return '';
     const chunks = [];
     let size = 0;
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await Promise.race([reader.read(), expired]);
         if (done) break;
         size += value.byteLength;
-        if (size > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new AppError(502, 'garmin_unavailable');
-        }
+        if (size > maxBytes) throw new AppError(502, 'garmin_unavailable');
         chunks.push(value);
       }
     } catch (error) {
+      reader.cancel().catch(() => {});
       if (error instanceof AppError) throw error;
-      throw new AppError(502, 'garmin_unavailable'); // for example the time limit expired mid-body
+      throw new AppError(502, 'garmin_unavailable'); // for example the stream failed mid-body
     }
     const bytes = new Uint8Array(size);
     let offset = 0;
@@ -280,13 +287,45 @@ export function createGarminService(env, { fetchUpstream = (...args) => fetch(..
     return new TextDecoder().decode(bytes);
   }
 
+  // One HTTPS call to the fixed host: returns { status, text }. The body is read (with a size limit)
+  // only for a 200; Garmin's error bodies are never read or forwarded. Redirects are not followed,
+  // nothing is cached by the platform, and the whole call, body included, has a time limit.
+  // Every failure becomes a short code: the key, the token and Garmin's body never reach an error.
+  async function call(method, path, authorization, accept, maxBytes) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const expired = deadline(controller.signal);
+    try {
+      let response;
+      try {
+        response = await Promise.race([fetchUpstream(`${GARMIN_HOST}${path}`, {
+          method, redirect: 'manual', cache: 'no-store', signal: controller.signal,
+          headers: { Accept: accept, Authorization: authorization },
+        }), expired]);
+      } catch {
+        throw new AppError(502, 'garmin_unavailable');
+      }
+      if (response.status !== 200) {
+        response.body?.cancel().catch(() => {});
+        return { status: response.status, text: '' };
+      }
+      if (Number(response.headers.get('Content-Length')) > maxBytes) {
+        response.body?.cancel().catch(() => {});
+        throw new AppError(502, 'garmin_unavailable');
+      }
+      return { status: 200, text: await readText(response, maxBytes, expired) };
+    } finally {
+      clearTimeout(timer);
+      controller.abort(); // releases anything still waiting on this call
+    }
+  }
+
   async function requestToken(key) {
-    const response = await send('POST', TOKEN_PATH, `ApiKey ${key}`, '*/*');
-    if (response.status !== 200) await discard(response);
-    if (response.status === 401 || response.status === 403) throw new AppError(502, 'garmin_key_rejected');
-    if (response.status === 429) throw new AppError(429, 'garmin_rate_limited');
-    if (response.status !== 200) throw new AppError(502, 'garmin_unavailable');
-    const token = (await readText(response, MAX_TOKEN_BYTES)).trim();
+    const { status, text } = await call('POST', TOKEN_PATH, `ApiKey ${key}`, '*/*', MAX_TOKEN_BYTES);
+    if (status === 401 || status === 403) throw new AppError(502, 'garmin_key_rejected');
+    if (status === 429) throw new AppError(429, 'garmin_rate_limited');
+    if (status !== 200) throw new AppError(502, 'garmin_unavailable');
+    const token = text.trim();
     if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(token)) throw new AppError(502, 'garmin_unavailable');
     return { key, token, expiresAt: tokenExpiry(token, clock()) };
   }
@@ -296,8 +335,10 @@ export function createGarminService(env, { fetchUpstream = (...args) => fetch(..
     if (pendingToken?.key !== key) {
       const promise = requestToken(key);
       pendingToken = { key, promise };
-      promise.then(fresh => { tokenCache = fresh; }, () => {})
-        .finally(() => { if (pendingToken?.promise === promise) pendingToken = null; });
+      promise.then(fresh => {
+        // The key may have been renewed while this exchange was running: never cache the old one's token.
+        if (env.GARMIN_API_KEY === fresh.key) tokenCache = fresh;
+      }, () => {}).finally(() => { if (pendingToken?.promise === promise) pendingToken = null; });
     }
     return (await pendingToken.promise).token;
   }
@@ -312,23 +353,31 @@ export function createGarminService(env, { fetchUpstream = (...args) => fetch(..
   async function getJson(path, { notFound = null } = {}) {
     const key = apiKey();
     let token = await getToken(key);
-    let response = await send('GET', path, `Bearer ${token}`, 'application/json');
-    if (response.status === 401) {
-      await discard(response);
+    let result = await call('GET', path, `Bearer ${token}`, 'application/json', MAX_RESPONSE_BYTES);
+    if (result.status === 401) {
       forgetToken(token);
       token = await getToken(key);
-      response = await send('GET', path, `Bearer ${token}`, 'application/json');
+      result = await call('GET', path, `Bearer ${token}`, 'application/json', MAX_RESPONSE_BYTES);
     }
-    if (response.status !== 200) await discard(response);
-    if (response.status === 401 || response.status === 403) throw new AppError(502, 'garmin_key_rejected');
-    if (response.status === 429) throw new AppError(429, 'garmin_rate_limited');
-    if (response.status === 404 && notFound) throw new AppError(404, notFound);
-    if (response.status === 204) return null;
-    if (response.status !== 200) throw new AppError(502, 'garmin_unavailable'); // 3xx (not followed), 5xx, others
-    const text = await readText(response, MAX_RESPONSE_BYTES);
+    const { status, text } = result;
+    if (status === 401 || status === 403) throw new AppError(502, 'garmin_key_rejected');
+    if (status === 429) throw new AppError(429, 'garmin_rate_limited');
+    if (status === 404 && notFound) throw new AppError(404, notFound);
+    if (status === 204) return null;
+    if (status !== 200) throw new AppError(502, 'garmin_unavailable'); // 3xx (not followed), 5xx, others
     if (!text.trim()) return null;
     try { return JSON.parse(text); }
     catch { throw new AppError(502, 'garmin_unavailable'); }
+  }
+
+  // Building the projection never fails with an internal error: unexpected upstream data is
+  // reported as garmin_unavailable, like any other unusable Garmin answer.
+  function project(build) {
+    try { return build(); }
+    catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(502, 'garmin_unavailable');
+    }
   }
 
   // Only validated dates and digits are ever placed in a path or a query string.
@@ -347,8 +396,10 @@ export function createGarminService(env, { fetchUpstream = (...args) => fetch(..
         getJson(`/sleep-service/sleep/dailySleep?${query({ date })}`),
         getJson(summariesPath(date, date)),
       ]);
-      const summary = list(object(summaries).data).find(item => item?.calendarDate === date) ?? null;
-      return { date, sleep: sleepView(sleep), hrv: hrvView(object(hrv).hrvSummary), ...wellnessView(summary) };
+      return project(() => {
+        const summary = list(object(summaries).data).find(item => item?.calendarDate === date) ?? null;
+        return { date, sleep: sleepView(sleep), hrv: hrvView(object(hrv).hrvSummary), ...wellnessView(summary) };
+      });
     },
 
     // One row per day (null values when Garmin has nothing) and averages over the days that have each value.
@@ -360,35 +411,37 @@ export function createGarminService(env, { fetchUpstream = (...args) => fetch(..
         getJson(`/sleep-service/sleep/dailySleepSummariesByDate?${query({ startDate: start_date, endDate: end_date })}`),
         getJson(summariesPath(start_date, end_date)),
       ]);
-      const byDate = items => new Map(list(items).filter(isObject).map(item => [item.calendarDate, item]));
-      const hrvByDate = byDate(object(hrv).hrvSummaries);
-      const sleepByDate = byDate(sleep);
-      const summaryByDate = byDate(object(summaries).data);
-      const days = [];
-      for (let date = start_date; date <= end_date; date = addDays(date, 1)) {
-        const night = sleepView(sleepByDate.get(date));
-        const variability = hrvView(hrvByDate.get(date));
-        const wellness = wellnessView(summaryByDate.get(date));
-        days.push({
-          date,
-          sleep_seconds: night?.duration_seconds ?? null,
-          sleep_score: night?.score ?? null,
-          hrv_last_night_ms: variability?.last_night_avg_ms ?? null,
-          hrv_status: variability?.status ?? null,
-          resting_hr_bpm: wellness.heart_rate?.resting_bpm ?? null,
-          stress_avg: wellness.stress?.avg_level ?? null,
-          body_battery_max: wellness.body_battery?.max ?? null,
-          body_battery_min: wellness.body_battery?.min ?? null,
-          steps: wellness.steps,
-        });
-      }
-      const averages = {};
-      for (const field of ['sleep_seconds', 'sleep_score', 'hrv_last_night_ms', 'resting_hr_bpm', 'stress_avg',
-        'body_battery_max', 'body_battery_min', 'steps']) {
-        const value = average(days.map(day => day[field]));
-        averages[field] = value === null ? null : number(value, ['sleep_seconds', 'steps'].includes(field) ? 0 : 1);
-      }
-      return { start_date, end_date, days, averages };
+      return project(() => {
+        const byDate = items => new Map(list(items).filter(isObject).map(item => [item.calendarDate, item]));
+        const hrvByDate = byDate(object(hrv).hrvSummaries);
+        const sleepByDate = byDate(sleep);
+        const summaryByDate = byDate(object(summaries).data);
+        const days = [];
+        for (let date = start_date; date <= end_date; date = addDays(date, 1)) {
+          const night = sleepView(sleepByDate.get(date));
+          const variability = hrvView(hrvByDate.get(date));
+          const wellness = wellnessView(summaryByDate.get(date));
+          days.push({
+            date,
+            sleep_seconds: night?.duration_seconds ?? null,
+            sleep_score: night?.score ?? null,
+            hrv_last_night_ms: variability?.last_night_avg_ms ?? null,
+            hrv_status: variability?.status ?? null,
+            resting_hr_bpm: wellness.heart_rate?.resting_bpm ?? null,
+            stress_avg: wellness.stress?.avg_level ?? null,
+            body_battery_max: wellness.body_battery?.max ?? null,
+            body_battery_min: wellness.body_battery?.min ?? null,
+            steps: wellness.steps,
+          });
+        }
+        const averages = {};
+        for (const field of ['sleep_seconds', 'sleep_score', 'hrv_last_night_ms', 'resting_hr_bpm', 'stress_avg',
+          'body_battery_max', 'body_battery_min', 'steps']) {
+          const value = average(days.map(day => day[field]));
+          averages[field] = value === null ? null : number(value, ['sleep_seconds', 'steps'].includes(field) ? 0 : 1);
+        }
+        return { start_date, end_date, days, averages };
+      });
     },
 
     // Activities, newest first (Garmin's order).
@@ -396,25 +449,26 @@ export function createGarminService(env, { fetchUpstream = (...args) => fetch(..
       const { limit = 20, ...dates } = parse(garminActivityListInput, input, invalid);
       apiKey();
       const items = await getJson(activitiesPath({ limit, ...dates }));
-      return { activities: list(items).slice(0, limit).map(activityListView).filter(Boolean) };
+      return project(() => ({ activities: list(items).slice(0, limit).map(activityListView).filter(Boolean) }));
     },
 
     // One activity in detail. The time in each heart-rate zone only exists in the activity list, so
-    // a second call lists that day's activities and takes the zones of the matching one.
+    // a second call lists the activities from the day before to the day after (in case Garmin filters
+    // by the GMT date) and takes the zones of the one with the same id. If it fails, zones are null.
     async activity(_owner, input) {
       const { activity_id } = parse(garminActivityInput, input, invalid);
       apiKey();
       const raw = await getJson(`/activity-service/activity/${activity_id}`, { notFound: 'garmin_activity_not_found' });
       if (!isObject(raw) || activityId(raw.activityId) !== activity_id) throw new AppError(404, 'garmin_activity_not_found');
-      const day = localTime(object(raw.summaryDTO).startTimeLocal)?.slice(0, 10);
+      const day = project(() => localTime(object(raw.summaryDTO).startTimeLocal)?.slice(0, 10));
       let listEntry = null;
       if (day && calendarDate.safeParse(day).success) {
         try {
-          const items = await getJson(activitiesPath({ limit: 50, start_date: day, end_date: day }));
+          const items = await getJson(activitiesPath({ limit: 50, start_date: addDays(day, -1), end_date: addDays(day, 1) }));
           listEntry = list(items).find(item => activityId(item?.activityId) === activity_id) ?? null;
         } catch { /* zones are optional: the detail is still useful without them */ }
       }
-      return activityDetailView(raw, activity_id, listEntry);
+      return project(() => activityDetailView(raw, activity_id, listEntry));
     },
   };
 }

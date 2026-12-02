@@ -93,7 +93,8 @@ function tools(services, sendSummary) {
       'rate, training effect and load. Gives the activity_id for garmin_get_activity. ' + LIVE + ' ' + DATES,
       garminActivityListInput, garmin.listActivities, readOnly],
     ['jarvis.garmin_get_activity', 'Use when the user asks about one specific activity in detail: time in each heart-rate ' +
-      'zone, cadence, power, pace and splits. Find activity_id with garmin_list_activities. ' + LIVE,
+      'zone, cadence, power, pace (only for running, walking and hiking; null otherwise) and splits. Find activity_id ' +
+      'with garmin_list_activities. ' + LIVE,
       garminActivityInput, garmin.activity, readOnly],
     ['jarvis.export_data', 'Use only when the user explicitly asks to export or see everything Jarvis stores ' +
       '(projects, tasks, notes, courses, including archived and inactive items). Can be large.',
