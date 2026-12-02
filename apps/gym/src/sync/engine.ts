@@ -100,14 +100,23 @@ export async function flushOutbox(): Promise<SyncOutcome> {
       const result = parseSyncResponse(body)
       if (!result) return 'server_error'
       const byKey = new Map(batch.items.map((i) => [i.key, i]))
-      for (const list of [result.accepted, result.stale]) {
-        for (const name of ['exercises', 'templates', 'workouts'] as const) {
-          for (const id of list[name]) {
-            const item = byKey.get(outboxKey(typeOfList[name], id))
-            if (item) await acknowledge(item.key, item.rev)
-          }
+      // `stale`: the server already had a version with the same or a newer updatedAt, so ours lost. Keeping our
+      // copy would leave this phone diverged for ever (a pull skipped the item while it was in the outbox and the
+      // cursor has moved past it). The response carries the stored version in `current`: it is applied with the
+      // pull's merge and the entry is dropped in the same transaction, unless the item was edited again meanwhile
+      // (its outbox revision changed): then the entry stays and the newer local edit is sent next time.
+      const staleRevs = new Map<string, number>()
+      for (const name of ['exercises', 'templates', 'workouts'] as const) {
+        for (const id of result.accepted[name]) {
+          const item = byKey.get(outboxKey(typeOfList[name], id))
+          if (item) await acknowledge(item.key, item.rev)
+        }
+        for (const id of result.stale[name]) {
+          const item = byKey.get(outboxKey(typeOfList[name], id))
+          if (item) staleRevs.set(item.key, item.rev)
         }
       }
+      if (staleRevs.size) await applyStale(currentOf(body), staleRevs)
       for (const r of result.rejected) {
         const item = byKey.get(outboxKey(r.type as WireItemType, r.id))
         if (item) await handleRejection(item, r.reason)
@@ -136,39 +145,72 @@ export async function flushOutbox(): Promise<SyncOutcome> {
  */
 export async function applyChangesPage(page: ChangesPage): Promise<void> {
   await db.transaction('rw', [db.exercises, db.templates, db.workouts, db.sets, db.outbox, db.meta], async () => {
-    const waiting = new Set((await db.outbox.toArray()).map((e) => e.key))
-
-    for (const wire of page.exercises) {
-      if (waiting.has(outboxKey('exercise', wire.id))) continue
-      const incoming = exerciseFromWire(wire)
-      const local = await db.exercises.get(wire.id)
-      if (local && local.updatedAt > incoming.updatedAt) continue
-      await db.exercises.put(incoming)
-    }
-
-    for (const wire of page.templates) {
-      if (waiting.has(outboxKey('template', wire.id))) continue
-      const incoming = templateFromWire(wire)
-      const local = await db.templates.get(wire.id)
-      if (local && local.updatedAt > incoming.updatedAt) continue
-      await db.templates.put(incoming)
-    }
-
-    for (const wire of page.workouts) {
-      if (waiting.has(outboxKey('workout', wire.id))) continue
-      const { workout, sets } = workoutFromWire(wire)
-      const local = await db.workouts.get(wire.id)
-      if (local && (local.status === 'active' || local.updatedAt > workout.updatedAt)) continue
-      await db.workouts.put(workout)
-      // The server sends a workout with all its active sets: local set rows it no longer has are replaced.
-      const keep = new Set(sets.map((s) => s.id))
-      const stale = await db.sets.where('workoutId').equals(wire.id).filter((s) => !keep.has(s.id)).primaryKeys()
-      await db.sets.bulkDelete(stale)
-      await db.sets.bulkPut(sets)
-    }
-
+    await mergeItems(page, new Map())
     if (page.next_cursor) await db.meta.put({ key: META_SYNC_CURSOR, value: page.next_cursor })
   })
+}
+
+/** The `current` lists of a POST /sync response (stored versions of stale items), validated like a changes page. */
+function currentOf(body: unknown): ItemLists {
+  const current = typeof body === 'object' && body !== null ? (body as { current?: unknown }).current : undefined
+  const lists = typeof current === 'object' && current !== null ? current : {}
+  return parseChangesPage({ ...lists, has_more: false }) ?? { exercises: [], templates: [], workouts: [] }
+}
+
+/**
+ * Applies the server's version of items answered `stale` and drops their outbox entries, in one transaction.
+ * `sent` maps each outbox key to the revision that was uploaded. An item missing from `current` (an older server)
+ * only loses its entry, as before.
+ */
+export async function applyStale(current: ItemLists, sent: Map<string, number>): Promise<void> {
+  await db.transaction('rw', [db.exercises, db.templates, db.workouts, db.sets, db.outbox], async () => {
+    await mergeItems(current, sent)
+    for (const [key, rev] of sent) {
+      const entry = await db.outbox.get(key)
+      if (entry && entry.rev === rev) await db.outbox.delete(key)
+    }
+  })
+}
+
+type ItemLists = Pick<ChangesPage, 'exercises' | 'templates' | 'workouts'>
+
+/**
+ * The merge shared by the pull and by stale answers ("last write wins"). Must run inside a transaction over the item
+ * tables and the outbox. An item with an outbox entry is skipped (the local version must reach the server first),
+ * except when `confirmed` holds that entry's exact revision: the server has just answered that this revision lost.
+ */
+async function mergeItems(page: ItemLists, confirmed: Map<string, number>): Promise<void> {
+  const revs = new Map((await db.outbox.toArray()).map((e) => [e.key, e.rev]))
+  const blocked = (key: string) => revs.has(key) && confirmed.get(key) !== revs.get(key)
+
+  for (const wire of page.exercises) {
+    if (blocked(outboxKey('exercise', wire.id))) continue
+    const incoming = exerciseFromWire(wire)
+    const local = await db.exercises.get(wire.id)
+    if (local && local.updatedAt > incoming.updatedAt) continue
+    await db.exercises.put(incoming)
+  }
+
+  for (const wire of page.templates) {
+    if (blocked(outboxKey('template', wire.id))) continue
+    const incoming = templateFromWire(wire)
+    const local = await db.templates.get(wire.id)
+    if (local && local.updatedAt > incoming.updatedAt) continue
+    await db.templates.put(incoming)
+  }
+
+  for (const wire of page.workouts) {
+    if (blocked(outboxKey('workout', wire.id))) continue
+    const { workout, sets } = workoutFromWire(wire)
+    const local = await db.workouts.get(wire.id)
+    if (local && (local.status === 'active' || local.updatedAt > workout.updatedAt)) continue
+    await db.workouts.put(workout)
+    // The server sends a workout with all its active sets: local set rows it no longer has are replaced.
+    const keep = new Set(sets.map((s) => s.id))
+    const stale = await db.sets.where('workoutId').equals(wire.id).filter((s) => !keep.has(s.id)).primaryKeys()
+    await db.sets.bulkDelete(stale)
+    await db.sets.bulkPut(sets)
+  }
 }
 
 /** Downloads every change after the stored cursor (everything on a fresh install). */

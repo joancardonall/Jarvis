@@ -362,9 +362,19 @@ function setVolume(set) {
  * A set is "done" when it has a completion time and was not discarded.
  * @param {Pick<WorkoutSet, 'completed_at'> & { status?: string }} set
  */
-function isDone(set) {
+export function isDone(set) {
   return Boolean(set) && set.completed_at !== null && set.completed_at !== undefined
     && set.status !== 'discarded';
+}
+
+/**
+ * A workout counts when it was not discarded and has a valid start and end. Shared with the coach
+ * (src/gym-coach.js) so both apply exactly the same rule.
+ * @param {Workout|null|undefined} workout
+ */
+export function isFinished(workout) {
+  return Boolean(workout) && workout.status !== 'discarded'
+    && Number.isFinite(toMillis(workout.started_at)) && Number.isFinite(toMillis(workout.ended_at));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -390,11 +400,9 @@ function finishedWorkouts(workouts) {
   /** @type {FinishedWorkout[]} */
   const out = [];
   for (const workout of workouts ?? []) {
-    if (!workout || workout.status === 'discarded') continue;
-    const startedAt = toMillis(workout.started_at);
-    const endedAt = toMillis(workout.ended_at);
-    if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt)) continue;
-    out.push({ workout, startedAt, endedAt, sets: (workout.sets ?? []).filter(isDone) });
+    if (!isFinished(workout)) continue;
+    out.push({ workout, startedAt: toMillis(workout.started_at), endedAt: toMillis(workout.ended_at),
+      sets: (workout.sets ?? []).filter(isDone) });
   }
   return out;
 }

@@ -25,6 +25,7 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
     ['exercise', { ...exercise(), name: '   ' }],
     ['exercise', { ...exercise(), name: 'x'.repeat(101) }],
     ['exercise', { ...exercise(), name: 'Nul\u0000name' }],
+    ['exercise', { ...exercise(), name: 'Lone \ud800 surrogate' }],
     ['exercise', { ...exercise(), rest_seconds: 3601 }],
     ['exercise', { ...exercise(), rest_seconds: 1.5 }],
     ['exercise', { ...exercise(), status: 'deleted' }],
@@ -40,6 +41,7 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
     ['template', template(bench.id, { exercises: Array(51).fill({ exercise_id: bench.id, sets: 3, rest_seconds: null }) })],
     ['template', template(bench.id, { folder: 'x'.repeat(101) })],
     ['template', template(bench.id, { exercises: [{ exercise_id: bench.id, sets: 3 }] })],
+    ['template', template(bench.id, { folder: 'Lone \udc00' })],
     ['workout', { ...good, id: crypto.randomUUID(), ended_at: at(1) }],
     ['workout', { ...good, id: crypto.randomUUID(), source: 'strong' }],
     ['workout', { ...good, id: crypto.randomUUID(), status: 'active' }],
@@ -70,6 +72,15 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
   // Upper-case ids are stored and answered in lower case, as PostgreSQL returns them.
   const upper = exercise({ id: crypto.randomUUID().toUpperCase() });
   assert.deepEqual((await gym.sync(ownerA, { exercises: [upper] })).accepted.exercises, [upper.id.toLowerCase()]);
+  // Lone UTF-16 surrogates (JSON allows them, PostgreSQL jsonb does not) fail only their own item.
+  const halfEmoji = workout([set(bench.id)], { notes: 'Half an emoji \ud83d' });
+  const loneInSet = workout([set(bench.id, { notes: 'Lone \ud800 surrogate' })]);
+  const surrogates = await gym.sync(ownerA, { workouts: [halfEmoji, loneInSet] });
+  assert.deepEqual(surrogates.rejected, [{ type: 'workout', id: halfEmoji.id, reason: 'invalid_item' },
+    { type: 'workout', id: loneInSet.id, reason: 'invalid_item' }]);
+  // A complete surrogate pair (an emoji) is well-formed text and is accepted.
+  const emoji = exercise({ name: 'Synthetic Press \u{1F4AA}' });
+  assert.deepEqual((await gym.sync(ownerA, { exercises: [emoji] })).accepted.exercises, [emoji.id]);
 
   // A phone clock far in the future would win forever: refused.
   const future = exercise({ updated_at: new Date(gymNow + 2 * 86400_000).toISOString() });
@@ -82,7 +93,7 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
     await assert.rejects(gym.sync(ownerA, bad), { status: 422, code: 'invalid_gym_sync' }, JSON.stringify(bad)?.slice(0, 40));
   }
   assert.deepEqual(await gym.sync(ownerA, {}), { accepted: { exercises: [], templates: [], workouts: [] },
-    stale: { exercises: [], templates: [], workouts: [] }, rejected: [], server_time: new Date(gymNow).toISOString() });
+    stale: { exercises: [], templates: [], workouts: [] }, current: { exercises: [], templates: [], workouts: [] }, rejected: [], server_time: new Date(gymNow).toISOString() });
 });
 
 test('idempotency: the same batch twice changes nothing the second time', async () => {
@@ -104,21 +115,44 @@ test('idempotency: the same batch twice changes nothing the second time', async 
 });
 
 test('changes: opaque cursor, limits and invalid cursors', async () => {
-  const gym = createGymService(memoryRepository(), () => gymNow);
+  const repository = memoryRepository();
+  const gym = createGymService(repository, () => gymNow);
   const start = await gym.changes(ownerA);
   assert.deepEqual([start.exercises, start.templates, start.workouts, start.has_more], [[], [], [], false]);
   assert.equal(start.server_time, new Date(gymNow).toISOString());
-  assert.deepEqual(decodeCursor(start.next_cursor), { xid: '0', seq: '0' });
-  assert.deepEqual(decodeCursor(encodeCursor({ xid: '18446744073709551615', seq: '9223372036854775807' })),
-    { xid: '18446744073709551615', seq: '9223372036854775807' });
-  for (const cursor of ['', 'not base64!', 'x'.repeat(81), encodeCursor({ xid: '18446744073709551616', seq: '1' }),
-    encodeCursor({ xid: '1', seq: '9223372036854775808' }), encodeCursor({ xid: '01', seq: '1' }), encodeCursor({ xid: '-1', seq: '1' }),
-    btoa('v2.1.1'), btoa('v1.1'), btoa('v1.1.1.1'), btoa('{"xid":1}'), 'A']) {
+  // v2: the cursor carries this database's identifier (migration 007) besides the position.
+  const { epoch } = decodeCursor(start.next_cursor);
+  assert.match(epoch, /^[0-9a-f]{32}$/);
+  assert.deepEqual(decodeCursor(start.next_cursor), { epoch, xid: '0', seq: '0' });
+  assert.deepEqual(decodeCursor(encodeCursor({ epoch, xid: '18446744073709551615', seq: '9223372036854775807' })),
+    { epoch, xid: '18446744073709551615', seq: '9223372036854775807' });
+  const v2 = text => btoa(text).replaceAll('=', '');
+  for (const cursor of ['', 'not base64!', 'x'.repeat(161), encodeCursor({ epoch, xid: '18446744073709551616', seq: '1' }),
+    encodeCursor({ epoch, xid: '1', seq: '9223372036854775808' }), encodeCursor({ epoch, xid: '01', seq: '1' }),
+    encodeCursor({ epoch, xid: '-1', seq: '1' }), v2(`v2.${epoch.slice(1)}.1.1`), v2(`v2.${epoch.toUpperCase()}.1.1`),
+    v2('v2.1.1'), v2(`v2.${epoch}.1`), v2(`v2.${epoch}.1.1.1`), v2(`v3.${epoch}.1.1`),
+    // Version 1 (no database identifier) is no longer accepted: the app starts again from the beginning.
+    btoa('v1.1.1'), btoa('v1.0.0'), btoa('v1.1'), btoa('{"xid":1}'), 'A']) {
     await assert.rejects(gym.changes(ownerA, { cursor }), { status: 422, code: 'invalid_cursor' }, cursor);
   }
   for (const query of [{ limit: 0 }, { limit: 201 }, { limit: '10' }, { since: 'x' }]) {
     await assert.rejects(gym.changes(ownerA, query), { status: 422, code: 'invalid_gym_changes' });
   }
+
+  // A cursor of ANOTHER database (e.g. the one a backup came from, before a restore) is refused even
+  // when its position looks valid, and a fresh pull returns everything.
+  const bench = exercise();
+  await gym.sync(ownerA, { exercises: [bench] });
+  const old = createGymService(memoryRepository(), () => gymNow);
+  await old.sync(ownerA, { exercises: [exercise(), exercise(), exercise()] });
+  const foreign = (await allChanges(old, ownerA)).cursor; // a higher position in the other database
+  assert.notEqual(decodeCursor(foreign).epoch, epoch);
+  await assert.rejects(gym.changes(ownerA, { cursor: foreign }), { status: 422, code: 'invalid_cursor' });
+  await assert.rejects(gym.changes(ownerA, { cursor: encodeCursor({ ...decodeCursor(foreign), xid: '0', seq: '0' }) }),
+    { status: 422, code: 'invalid_cursor' });
+  assert.deepEqual((await allChanges(gym, ownerA)).items.map(entry => entry.item.id), [bench.id]);
+  // The same database's own cursor keeps working.
+  assert.deepEqual((await gym.changes(ownerA, { cursor: start.next_cursor })).exercises.map(item => item.id), [bench.id]);
 });
 
 test('coach read methods validate their filters', async () => {
@@ -211,28 +245,30 @@ async function register(app, redirect, headers = {}) {
 }
 
 // Registration, consent, GitHub (simulated), callback and code exchange for one redirect.
-async function connect(app, redirect, extra = {}) {
+// `browser` adds the Fetch Metadata headers a real browser sends on each step ({ consent, approve, callback }).
+async function connect(app, redirect, extra = {}, browser = {}) {
   const { client_id: clientId } = await (await register(app, redirect)).json();
   const verifier = 'v'.repeat(43) + crypto.randomUUID().replaceAll('-', '');
   const challenge = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))).toString('base64url');
   const consent = await app.send('/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId,
-    redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'synthetic-state', ...extra }));
+    redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'synthetic-state', ...extra }),
+  { headers: browser.consent ?? {} });
   assert.equal(consent.status, 200);
   const html = await consent.text();
   const approved = await app.send('/oauth/authorize', { ...form({ request: /name="request" value="([^"]+)"/.exec(html)[1],
     confirmed: 'yes' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin,
-    Cookie: cookieOf(consent, '__Host-jarvis_csrf') } });
+    Cookie: cookieOf(consent, '__Host-jarvis_csrf'), ...browser.approve } });
   assert.equal(approved.status, 303);
   const state = new URL(approved.headers.get('Location')).searchParams.get('state');
   const callback = await app.send(`/oauth/callback?code=github-code&state=${state}`,
-    { headers: { Cookie: cookieOf(approved, '__Host-jarvis_login') } });
+    { headers: { Cookie: cookieOf(approved, '__Host-jarvis_login'), ...browser.callback } });
   assert.equal(callback.status, 302);
   const location = new URL(callback.headers.get('Location'));
   assert.equal(location.origin + location.pathname, redirect);
   const tokens = await (await app.send('/oauth/token', form({ grant_type: 'authorization_code',
     code: location.searchParams.get('code'), client_id: clientId, redirect_uri: redirect, code_verifier: verifier, ...extra }))).json();
   assert.ok(tokens.access_token, JSON.stringify(tokens));
-  return { clientId, html, tokens };
+  return { clientId, html, tokens, consent };
 }
 
 const bearer = (credential, headers = {}) => ({ headers: { Authorization: `Bearer ${credential}`, ...headers } });
@@ -366,6 +402,68 @@ test('G4: the same-origin Origin header is accepted only on the gym API, token a
     assert.equal(response.status, 403, `${init.method ?? 'GET'} ${path} ${init.headers?.Origin}`);
     assert.deepEqual(await response.json(), { error: 'origin_forbidden' });
   }
+});
+
+// Fetch Metadata headers as browsers send them (they cannot be set by page scripts).
+const navigate = site => ({ 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': site, 'Sec-Fetch-User': '?1' });
+const scripted = { 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Site': 'same-origin' };
+
+test('consent flow: only real top-level browser navigations, never a same-origin script (Fetch Metadata)', async () => {
+  const app = await oauthServer();
+  // Real clients navigate: the gym app from its own page (same-origin), Claude from claude.ai
+  // (cross-site), Claude Code through the system browser (no initiator: "none"). GitHub's return is cross-site.
+  const gym = await connect(app, gymCallback, {}, { consent: navigate('same-origin'), approve: navigate('same-origin'),
+    callback: navigate('cross-site') });
+  assert.equal(gym.consent.headers.get('Cross-Origin-Opener-Policy'), 'noopener-allow-popups');
+  const claude = await connect(app, claudeCallback, {}, { consent: navigate('cross-site'), approve: navigate('same-origin'),
+    callback: navigate('cross-site') });
+  assert.equal(claude.consent.headers.get('Cross-Origin-Opener-Policy'), null); // Claude may rely on its popup's opener
+  await connect(app, 'http://127.0.0.1:3118/callback', {}, { consent: navigate('none'), approve: navigate('same-origin'),
+    callback: navigate('cross-site') });
+  assert.deepEqual(app.repository.grants.map(grant => grant.audience), ['gym', 'full', 'full']);
+
+  const { client_id: clientId } = await (await register(app, gymCallback)).json();
+  const authorizePath = '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId,
+    redirect_uri: gymCallback, code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' });
+  const refused = async response => {
+    assert.equal(response.status, 403);
+    assert.match(response.headers.get('Content-Type'), /^text\/html/);
+    assert.match(await response.text(), /només es pot obrir directament al navegador/);
+    assert.deepEqual(response.headers.getSetCookie(), []); // no CSRF or login cookie handed out
+  };
+  // 1. A script cannot read the consent page (and its sealed request) with fetch, nor load it as a subresource.
+  for (const headers of [scripted, { ...scripted, 'Sec-Fetch-Site': 'cross-site' }, { ...scripted, 'Sec-Fetch-Mode': 'no-cors' },
+    { ...navigate('same-origin'), 'Sec-Fetch-Dest': 'iframe' }, { ...navigate('same-origin'), 'Sec-Fetch-Mode': 'same-origin' },
+    { 'Sec-Fetch-Dest': 'empty' }, { 'Sec-Fetch-Mode': 'cors' }]) {
+    await refused(await app.send(authorizePath, { headers }));
+  }
+  // 2. Even holding a valid sealed request and the CSRF cookie, a fetch() POST is refused.
+  const consent = await app.send(authorizePath, { headers: navigate('same-origin') });
+  assert.equal(consent.status, 200);
+  const sealed = /name="request" value="([^"]+)"/.exec(await consent.text())[1];
+  const submit = headers => app.send('/oauth/authorize', { ...form({ request: sealed, confirmed: 'yes' }),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin, Cookie: cookieOf(consent, '__Host-jarvis_csrf'),
+      ...headers } });
+  for (const headers of [scripted, { ...scripted, 'Sec-Fetch-Mode': 'same-origin' }, navigate('same-site'),
+    navigate('cross-site'), { ...navigate('same-origin'), 'Sec-Fetch-Dest': 'iframe' }]) {
+    await refused(await submit(headers));
+  }
+  // The same submission as a real form navigation goes on to GitHub.
+  const approved = await submit(navigate('same-origin'));
+  assert.equal(approved.status, 303);
+  // 3. The GitHub return cannot be replayed by a script either; the refusal consumes nothing.
+  const state = new URL(approved.headers.get('Location')).searchParams.get('state');
+  const back = headers => app.send(`/oauth/callback?code=github-code&state=${state}`,
+    { headers: { Cookie: cookieOf(approved, '__Host-jarvis_login'), ...headers } });
+  await refused(await back(scripted));
+  await refused(await back({ ...navigate('cross-site'), 'Sec-Fetch-Dest': 'iframe' }));
+  assert.equal(app.repository.grants.length, 3); // no grant from any refused request
+  assert.equal((await back(navigate('cross-site'))).status, 302);
+  assert.equal(app.repository.grants.length, 4);
+  // 4. Without any Sec-Fetch-* header (non-browser clients, older browsers) the flow is unchanged:
+  // the existing tests run header-less, and so does this complete connection.
+  await connect(app, gymCallback);
+  assert.equal(app.repository.grants.length, 5);
 });
 
 test('a path under /gym/ that reaches the Worker is a plain 404: the app files are static assets', async () => {

@@ -9,6 +9,8 @@ export function memoryGym() {
   // Everything is committed at once here, so every row is always final (no running transactions).
   let xid = 100n;
   let seq = 0n;
+  // Like migration 007: every simulated database has its own random identifier.
+  const epoch = crypto.randomUUID();
   const time = value => new Date(value).getTime();
   const own = (list, owner, id) => list.find(row => row.id === id && row.owner_id === owner);
   const mark = (row, now, txid) => Object.assign(row, { received_at: now, cursor_xid: String(txid), cursor_seq: String(++seq) });
@@ -83,12 +85,23 @@ export function memoryGym() {
         }
         outcomes.push({ type: 'workout', id: item.id, outcome });
       }
-      return outcomes;
+      // Stored version of each stale item (same rule as the SQL: this owner's row, not written by this call).
+      const storedStale = (list, type) => {
+        const ids = new Set(outcomes.filter(entry => entry.type === type && entry.outcome === 'stale').map(entry => entry.id));
+        return copy(list.filter(row => ids.has(row.id) && row.owner_id === owner && row.cursor_xid !== String(txid)));
+      };
+      const staleWorkouts = storedStale(workouts, 'workout');
+      const staleIds = new Set(staleWorkouts.map(row => row.id));
+      const current = { exercises: storedStale(exercises, 'exercise'), templates: storedStale(templates, 'template'),
+        workouts: staleWorkouts, sets: copy(sets.filter(row => row.owner_id === owner && row.status === 'active' &&
+          staleIds.has(row.workout_id))) };
+      return { outcomes, current };
     },
     async gymChanges(owner, { after, limit }) {
       const changedWorkouts = page(workouts, owner, after, limit);
       const ids = new Set(changedWorkouts.map(row => row.id));
       return {
+        epoch,
         exercises: copy(page(exercises, owner, after, limit)),
         templates: copy(page(templates, owner, after, limit)),
         workouts: copy(changedWorkouts),

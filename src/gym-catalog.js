@@ -76,7 +76,9 @@ export const HELPER_SET = 0.5;
 const MUSCLE_RULES = [
   [/calf|calves/, 'calves'],
   [/leg curl|hamstring|romanian|\brdl\b|stiff.?leg|good.?morning|nordic|deadlift|back ext/, 'hamstrings'],
-  [/hip thrust|glute|abductor|kickback|pull.?through/, 'glutes'],
+  // "abduct" covers abductor and Hevy's "Hip Abduction (Machine)". Adduction (inner thigh) has no
+  // muscle group of its own and stays as it was ("adductor" -> quads, "Hip Adduction" -> other).
+  [/hip thrust|glute|abduct|kickback|pull.?through/, 'glutes'],
   [/squat|leg press|leg ext|lunge|step.?up|hack|adductor|sissy/, 'quads'],
   [/crunch|\babs?\b|plank|sit.?up|leg raise|core|rollout|wood.?chop/, 'core'],
   [/shrug|kelso/, 'traps'],
