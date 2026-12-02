@@ -20,9 +20,9 @@ connexió amb Claude Code, ara disponible; només dades fictícies i pla Free.
 
 ## Resum en una frase
 
-**Implementat i verificat en local el 2026-12-02, NO desplegat (D034):** app de gimnàs
-(`/gym/`), sincronització, tokens limitats, tres eines d'entrenador (26 eines en total) i
-importació de Hevy; vegeu [la secció](#app-de-gimnàs-d034--implementada-i-verificada-en-local-no-desplegada).
+**Desplegat el 2026-12-02, prova a l'iPhone pendent (D034):** app de gimnàs (`/gym/`),
+sincronització, tokens limitats, tres eines d'entrenador (26 eines en total) i historial de Hevy
+importat (189 entrenaments); vegeu la secció «App de gimnàs (D034)» d'aquest document.
 **Desplegat i verificat per l'usuari amb Claude el 2026-12-02 (D033):** entrenador personal amb dades
 de Garmin en directe (4 eines de només lectura, 23 en aquell moment). **Publicat i verificat:** crear i recuperar projectes amb OAuth de GitHub (D023), des de Claude
 web/app i Claude Code. **Publicat el 2026-11-25, pendent de validar amb els clients:** llistar i editar projectes,
