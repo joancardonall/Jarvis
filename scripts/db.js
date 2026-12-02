@@ -1,7 +1,7 @@
 import { readFile, mkdir, readdir } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import { Client } from 'pg';
-import { databaseUrl, runSafely, writePrivate } from './ops-config.js';
+import { databaseTargets, runSafely, writePrivate } from './ops-config.js';
 import { migrate, grantRuntime, RUNTIME_PRIVILEGE_CHECK, snapshotData, restoreData, snapshotRows, purgeDiscarded, purgeArguments,
   listConnections, revokeConnections } from './database-ops.js';
 
@@ -9,12 +9,7 @@ await runSafely(async () => {
   const config = parseEnv(await readFile('.env.database', 'utf8'));
   const command = process.argv[2];
   if (!['migrate', 'backup', 'restore', 'verify', 'purge', 'connections', 'revoke'].includes(command)) throw new Error('invalid_command');
-  const sourceUrl = databaseUrl(config.MIGRATION_DATABASE_URL, 'jarvis_dev');
-  const runtimeUrl = databaseUrl(config.RUNTIME_DATABASE_URL, 'jarvis_dev');
-  const restoreUrl = databaseUrl(config.RESTORE_DATABASE_URL, 'jarvis_restore');
-  if (new Set([sourceUrl, runtimeUrl, restoreUrl].map(value => new URL(value).hostname)).size !== 1 ||
-      new URL(sourceUrl).username !== 'jarvis_migrator' || new URL(runtimeUrl).username !== 'jarvis_runtime' ||
-      new URL(restoreUrl).username !== 'jarvis_migrator') throw new Error('invalid_role_or_target');
+  const { sourceUrl, runtimeUrl, restoreUrl } = databaseTargets(config);
   const client = new Client({ connectionString: command === 'restore' ? restoreUrl : sourceUrl,
     statement_timeout: 15000, connectionTimeoutMillis: 15000 });
   try {
@@ -29,7 +24,7 @@ await runSafely(async () => {
       // A new dated file each time: earlier backups are never overwritten.
       const file = `backups/jarvis-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
       await writePrivate(file, JSON.stringify(snapshot));
-      console.log(`Logical snapshot of projects, courses, tasks and notes saved privately to ${file}.`);
+      console.log(`Logical snapshot of projects, courses, tasks, notes and gym data saved privately to ${file}.`);
     } else if (command === 'restore') {
       // Restores the most recent backup file (names sort by date).
       const latest = (await readdir('backups')).filter(name => /^jarvis-[0-9TZ-]+\.json$/.test(name)).sort().at(-1);
@@ -51,6 +46,8 @@ await runSafely(async () => {
         : `PREVIEW, nothing erased. Would erase (discarded more than ${days} days ago):`);
       for (const [table, rows] of Object.entries(outcome.erased)) console.log(`  ${table}: ${rows}`);
       console.log(`Kept because they also belong to something live (only unlinked): tasks ${outcome.unlinked.tasks}, notes ${outcome.unlinked.notes}`);
+      console.log(`Kept because something kept still uses them (archived but in use): gym_exercises ${outcome.kept.gym_exercises}, ` +
+        `gym_templates ${outcome.kept.gym_templates}`);
       if (!outcome.confirmed) console.log('Repeat with --confirm to erase. Backup files are not touched.');
     } else if (command === 'connections') {
       const connections = await listConnections(client);
