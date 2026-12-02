@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { request } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { token, ownerA, oauthEnv } from './helpers.js';
 import { digest } from '../src/projects.js';
@@ -14,6 +15,20 @@ if (!existsSync(new URL('gym/index.html', GYM_DIST)) || !existsSync(new URL('_he
   throw new Error('tests/worker.test.js needs the built gym app: run "npm run gym:install" once and then "npm run gym:build".');
 }
 const GYM_CSP = /^\s+Content-Security-Policy: (.+)$/m.exec(readFileSync(new URL('_headers', GYM_DIST), 'utf8'))[1];
+
+// A top-level browser navigation (Fetch Metadata headers as a browser sends them). node:http adds no
+// Sec-Fetch-* header of its own, unlike fetch(); `plain` sends none at all (non-browser client).
+function navigate(address, headers = {}, { plain = false } = {}) {
+  const browser = plain ? {} : { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', Accept: 'text/html' };
+  return new Promise((resolve, reject) => {
+    request(address, { headers: { ...browser, ...headers } }, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { body += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body }));
+    }).on('error', reject).end();
+  });
+}
 
 test('workerd runtime: health, auth and official MCP discovery over real HTTP', { timeout: 30000 }, async () => {
   const base = 'http://127.0.0.1:18787';
@@ -47,10 +62,18 @@ test('workerd runtime: health, auth and official MCP discovery over real HTTP', 
       body: JSON.stringify({ client_name: 'Runtime test', redirect_uris: ['http://localhost:3118/callback'] }) });
     assert.equal(registration.status, 201);
     const { client_id: clientId } = await registration.json();
-    const consent = await fetch(`${base}/oauth/authorize?` + new URLSearchParams({ response_type: 'code', client_id: clientId,
-      redirect_uri: 'http://localhost:3118/callback', code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' }));
+    const consentPath = '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId,
+      redirect_uri: 'http://localhost:3118/callback', code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' });
+    // Node's fetch adds "Sec-Fetch-Mode: cors" by itself, exactly like a page script: the consent
+    // page refuses it (Fetch Metadata). A browser navigation (sent with node:http, which adds nothing) works.
+    const scripted = await fetch(`${base}${consentPath}`);
+    assert.equal(scripted.status, 403);
+    assert.match(await scripted.text(), /només es pot obrir directament al navegador/);
+    const consent = await navigate(`${base}${consentPath}`, { 'Sec-Fetch-Site': 'cross-site' });
     assert.equal(consent.status, 200);
-    assert.match(await consent.text(), /Continuar amb GitHub/);
+    assert.match(consent.body, /Continuar amb GitHub/);
+    // Header-less clients keep the previous behaviour.
+    assert.equal((await navigate(`${base}${consentPath}`, {}, { plain: true })).status, 200);
     const forged = await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer jvs_at_${'A'.repeat(43)}.${'B'.repeat(43)}` } });
     assert.equal(forged.status, 401);
     assert.equal((await fetch(`${base}/mcp`, { headers: { Origin: 'https://evil.example' } })).status, 403);
@@ -118,15 +141,20 @@ test('workerd runtime: health, auth and official MCP discovery over real HTTP', 
       assert.doesNotMatch(traversal.body, /account_id|"name": "jarvis"/, path);
     }
     // Everything outside /gym/ still reaches the Worker exactly as before, browser navigations included.
+    // (fetch() cannot send a real navigation's Sec-Fetch-Mode, so the two OAuth pages use node:http.)
     const navigation = { headers: { Accept: 'text/html,application/xhtml+xml', 'Sec-Fetch-Mode': 'navigate' } };
-    const consentPage = await html('/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId,
-      redirect_uri: 'http://localhost:3118/callback', code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' }), navigation);
-    assert.equal(consentPage.response.status, 200);
+    const consentPage = await navigate(`${base}${consentPath}`, { 'Sec-Fetch-Site': 'none' });
+    assert.equal(consentPage.status, 200);
     assert.match(consentPage.body, /Continuar amb GitHub/);
-    assert.match(consentPage.response.headers.get('Content-Security-Policy'), /style-src 'unsafe-inline'/); // the Worker's own CSP
-    const githubReturn = await html('/oauth/callback?code=abcdefgh&state=x', navigation);
-    assert.equal(githubReturn.response.status, 403); // the Worker's login check (no login cookie)
+    assert.match(consentPage.headers['content-security-policy'], /style-src 'unsafe-inline'/); // the Worker's own CSP
+    const githubReturn = await navigate(`${base}/oauth/callback?code=abcdefgh&state=x`, { 'Sec-Fetch-Site': 'cross-site' });
+    assert.equal(githubReturn.status, 403); // the Worker's login check (no login cookie)
     assert.match(githubReturn.body, /La sessió d’inici ha caducat/);
+    // The consent form posted by a script (fetch: Sec-Fetch-Mode cors) is refused before anything else.
+    const scriptedPost = await fetch(`${base}/oauth/authorize`, { method: 'POST', body: 'request=x&confirmed=yes',
+      headers: { Origin: base, 'Content-Type': 'application/x-www-form-urlencoded' } });
+    assert.equal(scriptedPost.status, 403);
+    assert.match(await scriptedPost.text(), /només es pot obrir directament al navegador/);
     for (const [path, status] of [['/health', 200], ['/mcp', 401], ['/api/v1/projects', 401], ['/api/v1/gym/changes', 401],
       ['/.well-known/oauth-protected-resource', 200], ['/.well-known/openid-configuration', 404], ['/', 401],
       ['/index.html', 401], ['/sw.js', 401], ['/callback', 401], ['/unknown/page', 401]]) {
