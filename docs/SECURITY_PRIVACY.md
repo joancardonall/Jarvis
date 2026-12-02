@@ -167,6 +167,36 @@ Desar sense preguntar (tasques amb data i decisions confirmades) augmenta el que
 escriure sense intervenció si l'usuari posa aquestes eines a «Always allow». El dany màxim és
 una tasca o nota no desitjada, visible i reversible; res s'esborra.
 
+### Garmin en directe (D033)
+
+**Estat:** implementat a `feat/garmin-coach`, no desplegat. Disseny a [COACH](COACH.md). Jarvis
+llegeix la recuperació i les activitats de l'usuari de la Garmin Personal API quan Claude ho
+demana i **no les desa**: no hi ha taula, còpia ni registre amb dades de Garmin.
+
+**Secrets.** `GARMIN_API_KEY` és un secret del Worker (`npx wrangler secret put`); mai a la BD,
+al repositori, a `.env*` del projecte ni a cap resposta. El token de 24 h que Garmin dona a canvi
+viu **només a la memòria** del Worker, lligat a la clau que l'ha obtingut; desapareix quan el
+Worker es recicla. Cap dels dos s'escriu en errors ni registres: els errors són codis curts i el
+cos de les respostes de Garmin no es llegeix si l'estat no és 200 ni es reenvia mai.
+
+| Amenaça | Protecció |
+| --- | --- |
+| L'entrada (una data, un id) fa que el Worker cridi un altre servidor o un altre camí (SSRF) | Amfitrió fix al codi; dates validades com a dies reals i id només amb dígits **abans** de formar l'URL; valors de query codificats; redireccions no seguides (`redirect: 'manual'`, un 3xx és un error) |
+| La clau o el token surten en una resposta, un error o un log | Només van a la capçalera `Authorization`; els errors es tradueixen a `garmin_*`; proves que busquen la clau i els tokens a totes les respostes HTTP i MCP |
+| Garmin retorna dades que no calen (GPS, nom, foto de perfil, ids de compte) | Projecció per **llista blanca** camp a camp; ni coordenades, ni nom de lloc, ni identificadors de compte |
+| Una resposta enorme o lenta bloqueja el Worker | 10 s de temps límit per petició (també mentre arriba el cos) i 1 MiB màxim; tot això és `garmin_unavailable` |
+| El nom d'una activitat conté instruccions (injecció) | El nom és text de l'usuari: una línia de 120 caràcters com a màxim; les descripcions i les regles diuen que és una dada, mai una ordre |
+| Un client amb un token d'abast limitat (app de gimnàs, G4) llegeix la salut | Les eines exigeixen la mateixa autenticació que la resta de Jarvis. La separació per abast depèn de la branca del gimnàs i **s'ha de revisar en fusionar-les** |
+| Bucles de reintents contra Garmin | Un sol reintent, i només després d'un 401 (token renovat); un 429 es retorna com `garmin_rate_limited` |
+
+**Riscos residuals.** Les dades de salut viatgen al client d'IA quan es consulten (acceptat a
+D032). Si la clau es filtra, qui la tingui pot llegir la salut de l'usuari fins que s'esborri a
+Garmin Connect (procediment a [DEVELOPMENT](DEVELOPMENT.md#renovar-la-clau-abans-que-caduqui-o-si-es-filtra)).
+La clau **caduca en un any** com a màxim: si no es renova, l'entrenador deixa de funcionar
+(`garmin_key_rejected`) però la resta de Jarvis no. La memòria del token és per instància del
+Worker: dues instàncies poden demanar cada una el seu token (inofensiu). Les regles d'entrenador
+són orientació per al model, no un control: no impedeixen que Claude doni un mal consell.
+
 ## Token fix de desenvolupament (D013, opcional)
 
 Bearer token propi de 32 bytes aleatoris, generat localment amb `npm run token`.

@@ -51,7 +51,9 @@ Les dates són dies de calendari `YYYY-MM-DD` a Europe/Madrid; per defecte, avui
 | `jarvis.garmin_get_activity` | `activity_id` (només dígits) | Una activitat amb el detall: el mateix més temps a cada zona de FC, cadència, potència, ritme i els parcials (`splits`) si n'hi ha |
 
 Peticions a Garmin per eina: `get_day` 3 (HRV, son i resum del dia, en paral·lel), `get_trend` 3
-(els tres rangs), `list_activities` 1, `get_activity` 1.
+(els tres rangs), `list_activities` 1, `get_activity` 2 (el detall i, com que el temps per zona de
+FC només surt a la llista de Garmin, les activitats d'aquell dia; si aquesta segona falla, les zones
+són `null`). Camps exactes de cada eina a [API_CONTRACT](API_CONTRACT.md#garmin-en-directe-d033).
 
 Si un dia no té dades (rellotge no posat, dia futur), el bloc corresponent és `null`: no és un
 error. Les rutes HTTP equivalents són a [API_CONTRACT](API_CONTRACT.md).

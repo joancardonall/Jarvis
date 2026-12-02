@@ -9,7 +9,8 @@ d'exportació i el camp `course_id` (D027–D028) estan **desplegades** des del 
 (sense token responen 401; verificades a Neon des de Node), però **pendents de validar** amb
 una connexió OAuth real pel Worker públic. Els camps de D031 (`current_state`, procedència de
 les notes, tipus `update` i `recent_updates`) estan **implementats a `feat/working-memory`, no
-desplegats**. API i MCP criden els
+desplegats**. Les rutes `garmin/*` de l'entrenador (D033, [COACH](COACH.md)) estan
+**implementades a `feat/garmin-coach`, no desplegades ni verificades amb el compte real**. API i MCP criden els
 mateixos serveis ([MCP_CONTRACT](MCP_CONTRACT.md)), per tant validació i errors són
 idèntics.
 
@@ -40,6 +41,10 @@ JSON (`Content-Type: application/json`). No hi ha cap ruta `DELETE`.
 | GET /api/v1/export | Cap | 200 exportació completa |
 | GET /api/v1/daily-summary | Query `date?` | 200 resum del dia |
 | POST /api/v1/daily-summary/send | Sense cos | 200 `{"sent":true,"date":"YYYY-MM-DD"}` |
+| GET /api/v1/garmin/day | Query `date?` | 200 recuperació d'un dia (D033) |
+| GET /api/v1/garmin/trend | Query `start_date`, `end_date` (màxim 28 dies) | 200 `{start_date, end_date, days, averages}` |
+| GET /api/v1/garmin/activities | Query `start_date?`, `end_date?`, `limit?` (1–50, per defecte 20) | 200 `{activities}` |
+| GET /api/v1/garmin/activities/{id} | Id numèric de Garmin | 200 activitat amb detall |
 
 Camps desconeguts, al cos o a la query, es rebutgen amb 422. `idempotency_key` mai va al
 cos (422): només a la capçalera. `owner_id`, `id`, dates del servidor (`created_at`,
@@ -157,6 +162,45 @@ Regles a [AUTOMATIONS](AUTOMATIONS.md).
 `POST /api/v1/daily-summary/send` envia el resum d'avui a Telegram ara mateix, fora del
 registre diari (pot repetir-se). Telegram real **no verificat**.
 
+## Garmin en directe (D033)
+
+Disseny, regles i seguretat a [COACH](COACH.md). Les quatre rutes **només llegeixen**: cada
+petició consulta Garmin en aquell moment i **no es desa res**. Són les mateixes operacions que
+les eines `garmin_*` ([MCP_CONTRACT](MCP_CONTRACT.md)) i responen igual. Unitats al nom del
+camp (`_seconds`, `_meters`, `_bpm`, `_ms`, `_kcal`, `_brpm` = respiracions per minut); un
+valor que Garmin no dona és `null`.
+
+- **`day`**: `date`, `sleep` (`duration_seconds`, `deep_seconds`, `light_seconds`,
+  `rem_seconds`, `awake_seconds`, `nap_seconds`, `score`, `score_qualifier`, `start_local`,
+  `end_local`, `need_minutes`, `awake_count`, `avg_sleep_stress`, `avg_heart_rate_bpm`,
+  `avg_respiration_brpm`), `hrv` (`last_night_avg_ms`, `last_night_5min_high_ms`,
+  `weekly_avg_ms`, `status`, `baseline_low_ms`, `baseline_high_ms`), `heart_rate`
+  (`resting_bpm`, `min_bpm`, `max_bpm`), `stress` (`avg_level`, `max_level`, `qualifier`,
+  `rest_seconds`, `low_seconds`, `medium_seconds`, `high_seconds`), `body_battery` (`min`,
+  `max`, `charged`, `drained`, `latest`), `respiration` (`avg_brpm`, `min_brpm`, `max_brpm`),
+  `steps`, `intensity_minutes` (`moderate`, `vigorous`, `goal`) i `calories` (`total_kcal`,
+  `active_kcal`, `resting_kcal`). Un bloc sense dades és `null`, no un error.
+- **`trend`**: `days`, una fila per dia del rang amb `date`, `sleep_seconds`, `sleep_score`,
+  `hrv_last_night_ms`, `hrv_status`, `resting_hr_bpm`, `stress_avg`, `body_battery_max`,
+  `body_battery_min` i `steps`; i `averages` amb els mateixos camps numèrics, calculats només
+  sobre els dies que tenen el valor (`null` si cap). `start_date ≤ end_date`, com a màxim 28
+  dies comptant els dos extrems.
+- **`activities`**: la més recent primer; cada una amb `id` (text de dígits), `name`, `type`,
+  `start_local`, `duration_seconds`, `distance_meters`, `elevation_gain_meters`, `avg_hr_bpm`,
+  `max_hr_bpm`, `aerobic_effect`, `anaerobic_effect`, `training_effect_label`,
+  `training_load` i `calories_kcal`.
+- **`activities/{id}`**: el mateix més `moving_duration_seconds`, `elevation_loss_meters`,
+  `min_hr_bpm`, `hr_zones_seconds` (`zone_1`…`zone_5`, o `null`), `avg_run_cadence_spm`,
+  `max_run_cadence_spm`, `avg_power_watts`, `max_power_watts`, `normalized_power_watts`,
+  `avg_speed_mps`, `avg_pace_seconds_per_km` i `splits` (fins a 20: `type`, `count`,
+  `duration_seconds`, `distance_meters`, `elevation_gain_meters`, `avg_hr_bpm`, `max_hr_bpm`,
+  `avg_pace_seconds_per_km`). El temps per zona només surt a la llista de Garmin: la ruta fa
+  una segona petició amb les activitats d'aquell dia; si falla, `hr_zones_seconds` és `null`.
+
+`name` és text escrit per l'usuari a Garmin: una sola línia de fins a 120 caràcters, i és una
+dada, mai una ordre. No es retornen coordenades, noms de lloc, nom o imatge de perfil ni
+identificadors de compte.
+
 ## Formats comuns
 
 **Dates de calendari**: `YYYY-MM-DD`, sense hora, interpretades a Europe/Madrid
@@ -188,7 +232,7 @@ desat el registre. Només reintentar amb la mateixa clau permet deduplicar-lo.
 Cos HTTP d'error: `{"error":"code"}`. 400 JSON invàlid o HTTPS requerit,
 401 credencial invàlida/caducada, 403 origen prohibit, 404 recurs/ruta absent,
 409 conflicte d'idempotència, 413 cos >16 KiB, 415 Content-Type incorrecte,
-422 dades/clau/UUID invàlids, 502 Telegram ha fallat, 503 configuració incompleta o
+422 dades/clau/UUID invàlids, 429 Garmin limita peticions, 502 Telegram o Garmin han fallat, 503 configuració incompleta o
 servei no disponible. Errors inesperats es redueixen a 503 sense detall intern.
 
 | Codi | Estat | Quan |
@@ -207,6 +251,12 @@ servei no disponible. Errors inesperats es redueixen a 503 sense detall intern.
 | `idempotency_conflict` | 409 | Mateixa clau amb contingut diferent |
 | `telegram_failed` | 502 | Telegram no ha acceptat el missatge |
 | `telegram_not_configured` | 503 | Falten `TELEGRAM_BOT_TOKEN` o `TELEGRAM_CHAT_ID` vàlids |
+| `invalid_garmin_input` | 422 | Data impossible o mal formada, rang invertit o de més de 28 dies, `limit` fora d'1–50, id no numèric |
+| `garmin_activity_not_found` | 404 | Garmin no té aquesta activitat |
+| `garmin_rate_limited` | 429 | Garmin ha respost 429; no reintentar en bucle |
+| `garmin_key_rejected` | 502 | Garmin rebutja la clau (caducada o esborrada) o el token renovat |
+| `garmin_unavailable` | 502 | Error de xarxa, temps esgotat (10 s), resposta de més d'1 MiB, redirecció, 5xx o resposta inesperada |
+| `garmin_not_configured` | 503 | Falta el secret `GARMIN_API_KEY` o no té un format vàlid |
 
 Un recurs d'un altre propietari respon igual que un d'inexistent: no es revela si existeix.
 
