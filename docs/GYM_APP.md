@@ -1,11 +1,11 @@
 # App de gimnàs (D034)
 
-**Estat (2026-12-02): IMPLEMENTADA i verificada en local amb dades sintètiques; NO DESPLEGADA.**
+**Estat (2026-12-02): DESPLEGADA; historial de Hevy importat; prova en un iPhone real PENDENT.**
 Aprovada per l'usuari el 2026-12-02 (G1, G2, G3, G4 i G7; **G5 no s'aplica**: la interfície es
 queda en anglès; **G6 no s'aplica**: la importació de Hevy és una ordre del desenvolupador, no
-una pantalla de l'app). La migració 006 i la 007 **no s'han aplicat a Neon**, no s'ha importat cap
-dada real i l'app no s'ha provat en un iPhone real. L'evidència és a
-[CURRENT_STATE](CURRENT_STATE.md#app-de-gimnàs-d034--implementada-i-verificada-en-local-no-desplegada);
+una pantalla de l'app). Les migracions 006 i 007 estan aplicades a Neon i s'han importat 189
+entrenaments de Hevy; l'app **no s'ha provat encara en un iPhone real**. L'evidència és a
+[CURRENT_STATE](CURRENT_STATE.md);
 la decisió i les alternatives, a [DECISIONS](DECISIONS.md) (D034). Aquest és el **document
 principal de l'app**: el [contracte tècnic](#contracte-tècnic) del final mana sobre qualsevol
 altra cosa d'aquest text.
