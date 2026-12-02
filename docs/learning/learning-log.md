@@ -433,3 +433,57 @@ autenticada pel Worker publicat i el comportament de Claude amb les regles.
 3. Per què no n'hi ha prou que les proves amb el Garmin simulat passin per dir que funciona?
 
 Cap concepte es marca com a après sense confirmació de l'usuari.
+
+## App de gimnàs (D034) — 2026-12-02
+
+**Què s'ha construït:** una app web instal·lable («Jarvis Gym») per registrar entrenaments al
+mòbil sense cobertura, el servidor que la sincronitza amb Jarvis, uns tokens d'OAuth limitats a
+l'app, tres eines perquè Claude llegeixi els resums d'entrenament i una ordre per importar
+l'historial de Hevy. Disseny i contracte a [GYM_APP](../GYM_APP.md); està **implementada i
+verificada en local, no desplegada**.
+
+**Conceptes nous (pendents de confirmar):**
+- **Offline-first amb cua d'enviaments (*outbox*):** l'app mai espera la xarxa per registrar una
+  sèrie: ho desa al mòbil i ho posa en una cua que s'envia quan hi ha connexió. Al gimnàs, sovint
+  no n'hi ha; per això la xarxa és un extra, no un requisit.
+- **Claus d'idempotència:** cada element porta un UUID generat pel mòbil. Si l'enviament es
+  repeteix perquè la resposta es va perdre, el servidor reconeix l'UUID i no crea un duplicat.
+  Repetir un lot no canvia res.
+- **Guanya l'última versió (*last-write-wins*) i per què el servidor retorna la guanyadora:** si
+  dos dispositius editen el mateix entrenament, guanya el `updated_at` més nou. Però això no
+  n'hi ha prou: el que perd ha de saber-ho. Per això la resposta inclou `current`, la versió que
+  s'ha quedat el servidor, i el mòbil la substitueix. Sense això, la seva edició perduda
+  quedaria al mòbil per sempre i els dos dispositius quedarien desquadrats.
+- **Tokens limitats a l'app (*audience*):** el servidor, no el client, decideix que un token només
+  serveix per a `/api/v1/gym/*`. Si es roba del mòbil, no obre els projectes ni les notes.
+- **CSP (*Content Security Policy*):** una llista de què pot carregar i executar la pàgina. Com
+  que l'app i el servidor d'autorització comparteixen origen, un script maliciós dins de l'app
+  seria perillós; la CSP és el que ho limita, per això és un control de seguretat i no només una
+  bona pràctica.
+- **Fetch Metadata:** capçaleres que el navegador afegeix (`Sec-Fetch-*`) i que diuen si una
+  petició és una navegació de pàgina o un `fetch` d'un script. El consentiment només s'accepta com
+  a navegació. Té límits: no ho cobreix tot ni als clients que no les envien.
+- **Per què la purga no es pot fiar del rellotge del client:** `updated_at` l'escriu el mòbil; qui
+  tingui un token podria posar una data antiga i fer que la purga esborrés de seguida una cosa
+  recent. L'antiguitat es mesura amb `received_at`, que posa el servidor.
+- **Cursor lligat a la base de dades:** una posició (un «punt de lectura») només té sentit a la BD
+  que l'ha generat. Després de restaurar una còpia, un cursor antic faria que el mòbil no rebés
+  res i no ho sabés; per això el cursor porta l'identificador de la BD i es refusa si no coincideix.
+- **Prova de punta a punta (*end-to-end*):** l'app i el servidor es van construir per separat i
+  cada banda tenia proves que passaven. Una prova que executa el codi real de l'app contra el codi
+  real del servidor va trobar sis desajustos de contracte que cap prova per separat podia veure.
+
+**Verificat realment (2026-12-02, dades sintètiques):** `npm test` 168/168, `check`, `test:worker`
+1/1, `test:postgres` 4/4, `test:ops` 1/1, proves de l'app 115/115, lint i build; prova en navegador
+a mida d'iPhone abans de les correccions. **No verificat:** res desplegat; migracions 006 i 007 no
+aplicades a Neon; iPhone real, GitHub real per a l'app, driver real de Neon, *router* i `_headers`
+de Cloudflare, temps de CPU del Worker. La segona revisió dels canvis d'autenticació està en curs.
+
+**Preguntes de comprensió:**
+1. Quan dos mòbils editen el mateix entrenament, per què no n'hi ha prou que el servidor es quedi
+   la versió més nova, i què fa el mòbil que perd amb el camp `current`?
+2. Si algú aconseguís un token de l'app de gimnàs, què podria fer i què no, i per què importa que
+   l'abast el decideixi el servidor?
+3. Per què la purga mesura l'antiguitat amb `received_at` en lloc de `updated_at`?
+
+Cap concepte es marca com a après sense confirmació de l'usuari.

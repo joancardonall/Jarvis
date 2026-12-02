@@ -4,7 +4,7 @@ import { calendarDate, madridDate, parse, searchText, uuid } from './validation.
 import { nameKey } from './gym-catalog.js';
 import {
   DAY_MS, PROGRESS_MIN_SESSIONS, PROGRESS_MIN_SPAN_DAYS, RANGE_DAYS, TIME_ZONE, addDaysToKey, bestSet,
-  computePersonalRecords, dayKey, describeSet, exerciseSeries, muscleSetCounts, progressRates, setE1rm,
+  computePersonalRecords, dayKey, describeSet, exerciseSeries, isDone, isFinished, muscleSetCounts, progressRates, setE1rm,
   startOfDayMs, volume, weekStreak, weeklyLoad,
 } from './gym-calc.js';
 
@@ -60,8 +60,7 @@ export const workoutListInput = z.object({
   .refine(input => !input.include_sets || (input.limit ?? 0) <= 10, 'sets_limit');
 
 // --- Small helpers on the wire shapes returned by the gym service.
-const isFinished = workout => workout.status !== 'discarded' && workout.ended_at !== null && workout.ended_at !== undefined;
-const isDone = set => set.completed_at !== null && set.completed_at !== undefined;
+// isFinished and isDone come from src/gym-calc.js: one definition of "what counts".
 const isWorking = set => isDone(set) && set.kind !== 'warmup';
 const exerciseRef = (id, byId) => ({ exercise_id: id, exercise: byId.get(id)?.name ?? null });
 const kindOf = (id, byId) => byId.get(id)?.kind ?? 'weight_reps';

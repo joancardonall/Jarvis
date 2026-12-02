@@ -84,13 +84,13 @@ const oauthError = (error, status = 400) => json({ error }, status);
 const escapeHtml = text => String(text).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
-function page(title, body, status = 200, cookies = []) {
+function page(title, body, status = 200, cookies = [], extraHeaders = {}) {
   // Referrer-Policy must not be `no-referrer` here: browsers would then send `Origin: null` with
   // the consent form and the same-origin check in approve() could never pass.
   const headers = new Headers({ ...SECURITY_HEADERS, 'Referrer-Policy': 'same-origin', 'Content-Type': 'text/html; charset=utf-8',
     // No scripts, no external resources, never inside a frame (prevents clickjacking of the approve button).
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-    'X-Frame-Options': 'DENY' });
+    'X-Frame-Options': 'DENY', ...extraHeaders });
   for (const cookie of cookies) headers.append('Set-Cookie', cookie);
   return new Response(`<!doctype html><html lang="ca"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
@@ -103,6 +103,26 @@ button{font:inherit;padding:.6rem 1.2rem;border-radius:8px;border:0;background:#
 
 const failurePage = (message, status = 400, cookies = []) => page('No s’ha pogut autoritzar',
   `<p>${escapeHtml(message)}</p><p>Pots tancar aquesta pestanya i tornar-ho a provar des de Claude.</p>`, status, cookies);
+
+// Fetch Metadata (Sec-Fetch-* request headers, set by the browser and impossible for a page script
+// to forge). The gym app (/gym/) shares this origin, so the Origin, CSRF cookie and checkbox checks
+// below, designed against other sites, would not stop a script running inside the app (an XSS)
+// from fetching the consent page, reading the sealed request and posting the form with the user's
+// cookies. The consent page, its submission and the GitHub return must therefore be real top-level
+// navigations: Sec-Fetch-Mode "navigate" and Sec-Fetch-Dest "document". The submission must also
+// come from this origin (Sec-Fetch-Site "same-origin"); the two GETs may come from anywhere,
+// because Claude, the address bar (Claude Code opens the system browser) and GitHub legitimately
+// navigate here cross-site. Each header is checked only when present: clients that send none
+// (non-browser tools, browsers without Fetch Metadata) keep the previous behaviour and checks.
+export function isTopLevelNavigation(request, { sameOrigin = false } = {}) {
+  const mode = request.headers.get('Sec-Fetch-Mode');
+  const dest = request.headers.get('Sec-Fetch-Dest');
+  const site = request.headers.get('Sec-Fetch-Site');
+  if (mode !== null && mode !== 'navigate') return false;
+  if (dest !== null && dest !== 'document') return false;
+  return !(sameOrigin && site !== null && site !== 'same-origin');
+}
+const notNavigation = () => failurePage('Aquesta pàgina només es pot obrir directament al navegador.', 403);
 
 const setCookie = (name, value, maxAgeSeconds, sameSite) =>
   `${name}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=${sameSite}`;
@@ -200,7 +220,20 @@ Si has arribat aquí per un enllaç que t’han enviat, tanca la pestanya.</p>
 <p><label><input type="checkbox" name="confirmed" value="yes" required>
 He iniciat jo aquesta connexió ara mateix i vull donar-hi accés.</label></p>
 <button type="submit">Continuar amb GitHub</button></form>`, 200,
-  [setCookie(CSRF_COOKIE, csrf, LOGIN_TTL_MS / 1000, 'Strict')]);
+  [setCookie(CSRF_COOKIE, csrf, LOGIN_TTL_MS / 1000, 'Strict')],
+  // The gym app opens this page as a top-level navigation, never as a popup. noopener-allow-popups
+  // asks the browser to put the page in its own browsing context group even when a same-origin
+  // page opened it, so a script in the app cannot keep a handle to it and drive its form. A browser
+  // that does not know the value treats it as unsafe-none, which still differs from the app's own
+  // COOP (same-origin). Never use COOP "same-origin" here: it would match the app's and keep a
+  // popup scriptable. Not applied to the other consent pages: Claude may open them in a popup and
+  // rely on the opener when its own callback page loads.
+  // Defence in depth, not a guarantee (second review, 2026-12-02; not tested in a real browser): it
+  // assumes every document of the app carries the app's COOP. A script already running in the app
+  // could get a document of this origin served without it (for example through the service worker
+  // cache) and then script a popup of a consent page that sends no COOP. Codes still only go to
+  // Claude, loopback or /gym/callback. See the residual risks in docs/SECURITY_PRIVACY.md.
+  gym ? { 'Cross-Origin-Opener-Policy': 'noopener-allow-popups' } : {});
 }
 
 // Step 2: the user approved. Only a form submitted from our own page, by the same browser that
@@ -352,9 +385,14 @@ export async function handleOAuth(request, url, env, { repository, fetchUpstream
   const route = `${request.method} ${path}`;
   if (isMetadata && request.method === 'GET') return metadata(url.origin, path);
   if (route === 'POST /oauth/register') return register(request, url.origin, settings, readJson);
-  if (route === 'GET /oauth/authorize') return consent(url, settings, now);
-  if (route === 'POST /oauth/authorize') return approve(request, url, settings, now, readForm);
-  if (route === 'GET /oauth/callback') return callback(request, url, settings, repository, fetchUpstream, now);
+  // Checked first: a refused request sets no cookie, reads no form and creates no grant.
+  if (route === 'GET /oauth/authorize') return isTopLevelNavigation(request) ? consent(url, settings, now) : notNavigation();
+  if (route === 'POST /oauth/authorize') {
+    return isTopLevelNavigation(request, { sameOrigin: true }) ? approve(request, url, settings, now, readForm) : notNavigation();
+  }
+  if (route === 'GET /oauth/callback') {
+    return isTopLevelNavigation(request) ? callback(request, url, settings, repository, fetchUpstream, now) : notNavigation();
+  }
   if (route === 'POST /oauth/token') return token(request, url, settings, repository, now, readForm);
   throw new AppError(404, 'route_not_found');
 }

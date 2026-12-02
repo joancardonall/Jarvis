@@ -124,6 +124,21 @@ export const UPSERT_GYM_WORKOUT = `
   SELECT CASE WHEN outcome = 'accepted' AND NOT EXISTS (SELECT 1 FROM saved) THEN 'stale' ELSE outcome END AS outcome
   FROM decision`;
 
+// Runs FIRST in a sync batch that carries workouts with an external_id. The workout statement
+// checks external_id_conflict on its own snapshot, so two requests saving different workout ids
+// with the same (owner, external_id) at the same time would both pass the check and one would hit
+// the unique index (gym_workouts_owner_external): the error would abort its whole batch and the
+// phone would retry the identical batch for ever. One transaction-scoped advisory lock per
+// (owner, external_id), taken before any workout statement (whose snapshot is taken later),
+// serialises those writers: the second one waits, then sees the first one's row and reports
+// external_id_conflict for that item only. Locks are taken in a fixed order (no deadlock between
+// two batches) and released at commit or rollback. Every writer of gym_workouts goes through this
+// path (the Worker and the Hevy import). $1 owner, $2 sorted distinct external ids.
+export const LOCK_GYM_EXTERNAL_IDS = `
+  SELECT count(pg_advisory_xact_lock(lock_key)) AS locked FROM (
+    SELECT DISTINCT hashtextextended('jarvis_gym_external_id:' || $1::text || ':' || value, 0) AS lock_key
+    FROM unnest($2::text[]) AS value ORDER BY lock_key) AS keys`;
+
 // Public columns of each table, plus the receive marker as text (xid8 and bigint do not fit in a
 // JavaScript number; they are only compared and copied into the cursor). The aliases differ from
 // the column names on purpose: ORDER BY would otherwise sort by the text form ("10" < "9").
@@ -143,11 +158,34 @@ export const gymChangesQuery = (table, columns) => `
   WHERE ${AFTER_CURSOR}
   ORDER BY received_xid, received_seq
   LIMIT $4`;
+// The random identifier of this database (migration 007, one row), written into every cursor.
+export const GYM_SYNC_EPOCH = 'SELECT epoch::text AS epoch FROM gym_sync_epoch';
 // Active sets of the workouts that the workouts query of the same page can return.
 export const GYM_CHANGES_SETS = `
   SELECT ${SET_COLUMNS} FROM gym_sets
   WHERE owner_id = $1 AND status = 'active' AND workout_id IN (
     SELECT id FROM gym_workouts WHERE ${AFTER_CURSOR} ORDER BY received_xid, received_seq LIMIT $4)
+  ORDER BY workout_id, exercise_order, set_number, id`;
+
+// The stored version of every item of a sync batch that came back "stale", read at the end of the
+// same transaction (POST /sync returns it as `current`, so the phone can replace its losing local
+// version). $2/$3: ids and updated_at of the batch's items of that type. A row is stale for this
+// batch when the stored updated_at is the same or newer than the one sent and this transaction did
+// not write it (rows accepted here carry this transaction's id in received_xid). Rejected items are
+// never included: their reason is decided after "stale", so their stored version (if any) is older.
+const STALE_ROWS = (table, alias) => `${table} ${alias}
+    JOIN unnest($2::uuid[], $3::timestamptz[]) AS sent(id, updated_at) ON sent.id = ${alias}.id
+    WHERE ${alias}.owner_id = $1 AND ${alias}.updated_at >= sent.updated_at AND ${alias}.received_xid <> pg_current_xact_id()`;
+const prefixed = (alias, columns) => columns.split(',').map(column => `${alias}.${column.trim()}`).join(', ');
+export const CURRENT_GYM_EXERCISES = `SELECT DISTINCT ON (x.id) ${prefixed('x', EXERCISE_COLUMNS)} FROM ${STALE_ROWS('gym_exercises', 'x')}`;
+export const CURRENT_GYM_TEMPLATES = `SELECT DISTINCT ON (x.id) ${prefixed('x', TEMPLATE_COLUMNS)} FROM ${STALE_ROWS('gym_templates', 'x')}`;
+export const CURRENT_GYM_WORKOUTS = `SELECT DISTINCT ON (x.id) ${prefixed('x', WORKOUT_COLUMNS)} FROM ${STALE_ROWS('gym_workouts', 'x')}`;
+// Active sets of those workouts. A separate statement: under READ COMMITTED a write committed by
+// another request between the two reads could make them differ; that write also moves the workout's
+// receive marker, so the next GET /changes delivers the consistent version.
+export const CURRENT_GYM_SETS = `
+  SELECT ${SET_COLUMNS} FROM gym_sets
+  WHERE owner_id = $1 AND status = 'active' AND workout_id IN (SELECT x.id FROM ${STALE_ROWS('gym_workouts', 'x')})
   ORDER BY workout_id, exercise_order, set_number, id`;
 
 // Read methods for the coach tools (src/gym-coach.js). Two fixed orders instead of SQL built
@@ -208,7 +246,9 @@ export function gymOperations(run, transaction) {
   const atomically = (statements, options) =>
     transaction(statements.map(({ text, values }) => ({ text, values: prepare(values) })), options);
   return {
-    // Items are already validated by src/gym.js. Returns [{ type, id, outcome }] in input order.
+    // Items are already validated by src/gym.js. Returns { outcomes: [{ type, id, outcome }] in input
+    // order, current: { exercises, templates, workouts, sets } } where `current` holds the stored
+    // version of every stale item, read at the end of the same transaction.
     async syncGym(owner, { exercises = [], templates = [], workouts = [] }, now) {
       const items = [
         ...exercises.map(item => ({ type: 'exercise', id: item.id, text: UPSERT_GYM_EXERCISE, values: [item.id, owner,
@@ -220,21 +260,36 @@ export function gymOperations(run, transaction) {
           item.name, item.started_at, item.ended_at, item.template_id, item.notes, item.source, item.external_id,
           item.status, item.updated_at, now, json(item.sets)] })),
       ];
-      if (!items.length) return [];
-      const results = await atomically(items);
-      return items.map((item, index) => ({ type: item.type, id: item.id, outcome: results[index][0].outcome }));
+      const current = { exercises: [], templates: [], workouts: [], sets: [] };
+      if (!items.length) return { outcomes: [], current };
+      const sent = list => [list.map(item => item.id), list.map(item => item.updated_at)];
+      const reads = [
+        { text: CURRENT_GYM_EXERCISES, values: [owner, ...sent(exercises)] },
+        { text: CURRENT_GYM_TEMPLATES, values: [owner, ...sent(templates)] },
+        { text: CURRENT_GYM_WORKOUTS, values: [owner, ...sent(workouts)] },
+        { text: CURRENT_GYM_SETS, values: [owner, ...sent(workouts)] },
+      ];
+      const externalIds = [...new Set(workouts.map(item => item.external_id).filter(value => value !== null))].sort();
+      const locks = externalIds.length ? [{ text: LOCK_GYM_EXTERNAL_IDS, values: [owner, externalIds] }] : [];
+      const results = (await atomically([...locks, ...items, ...reads])).slice(locks.length);
+      [current.exercises, current.templates, current.workouts, current.sets] = results.slice(items.length);
+      return { outcomes: items.map((item, index) => ({ type: item.type, id: item.id, outcome: results[index][0].outcome })),
+        current };
     },
-    // One page of changes after `after` ({ xid, seq } as decimal text). All four reads share one
-    // snapshot (repeatable read), so the sets match the workouts returned with them.
+    // One page of changes after `after` ({ xid, seq } as decimal text). All the reads share one
+    // snapshot (repeatable read), so the sets match the workouts returned with them. `epoch` is the
+    // identifier of this database (migration 007) that the cursor carries.
     async gymChanges(owner, { after, limit }) {
       const values = [owner, after.xid, after.seq, limit];
-      const [exercises, templates, workouts, sets] = await atomically([
+      const [epochRows, exercises, templates, workouts, sets] = await atomically([
+        { text: GYM_SYNC_EPOCH, values: [] },
         { text: gymChangesQuery('gym_exercises', EXERCISE_COLUMNS), values },
         { text: gymChangesQuery('gym_templates', TEMPLATE_COLUMNS), values },
         { text: gymChangesQuery('gym_workouts', WORKOUT_COLUMNS), values },
         { text: GYM_CHANGES_SETS, values },
       ], { readOnly: true });
-      return { exercises, templates, workouts, sets };
+      if (epochRows.length !== 1) throw new Error('gym_sync_epoch_missing');
+      return { epoch: epochRows[0].epoch, exercises, templates, workouts, sets };
     },
     listGymWorkouts(owner, { from, to, status = 'done', limit, newestFirst = false }) {
       return query(newestFirst ? LIST_GYM_WORKOUTS_NEWEST : LIST_GYM_WORKOUTS, [owner, from, to, status, limit]);

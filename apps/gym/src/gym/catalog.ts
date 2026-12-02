@@ -1,8 +1,9 @@
-// Changes to exercises and templates. Every change sets `updatedAt = now` and enqueues the item for upload in
+// Changes to exercises and templates. Every change gives the item a newer `updatedAt` (nextUpdatedAt) and enqueues the item for upload in
 // the same transaction. Nothing is deleted: archiving hides an item from the lists.
 
 import { db, newId } from '../db/db'
 import type { Exercise, ID, Template, TemplateExercise } from '../db/schema'
+import { nextUpdatedAt } from '../sync/clock'
 import { enqueue } from '../sync/outbox'
 import { guessKind, guessMuscleGroup } from '../calc'
 import { normalizeName } from '../lib/exerciseCatalog'
@@ -37,7 +38,7 @@ export async function updateExercise(id: ID, patch: ExercisePatch): Promise<void
     const current = await db.exercises.get(id)
     if (!current) return
     // `put` instead of `update` so that `secondaryMuscles: undefined` really removes the user's choice.
-    await db.exercises.put({ ...current, ...patch, updatedAt: now })
+    await db.exercises.put({ ...current, ...patch, updatedAt: nextUpdatedAt(current.updatedAt, now) })
     await enqueue('exercise', id, now)
   })
 }
@@ -58,7 +59,8 @@ export async function saveTemplate(draft: TemplateDraft, id?: ID): Promise<ID> {
     const exercises = draft.exercises
       .slice(0, MAX_TEMPLATE_EXERCISES)
       .map((x) => ({ ...x, sets: Math.min(MAX_TEMPLATE_SETS, Math.max(1, x.sets)) }))
-    const template: Template = { id: templateId, name, folder, exercises, status: 'active', updatedAt: now }
+    const previous = id ? await db.templates.get(id) : undefined
+    const template: Template = { id: templateId, name, folder, exercises, status: 'active', updatedAt: nextUpdatedAt(previous?.updatedAt, now) }
     await db.templates.put(template)
     await enqueue('template', templateId, now)
   })
@@ -70,7 +72,7 @@ export async function archiveTemplate(id: ID): Promise<void> {
   await db.transaction('rw', [db.templates, db.outbox], async () => {
     const current = await db.templates.get(id)
     if (!current) return
-    await db.templates.put({ ...current, status: 'archived', updatedAt: now })
+    await db.templates.put({ ...current, status: 'archived', updatedAt: nextUpdatedAt(current.updatedAt, now) })
     await enqueue('template', id, now)
   })
 }

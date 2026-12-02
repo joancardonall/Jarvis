@@ -2,21 +2,12 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
 import { TrophyIcon } from '../components/PRBadge'
 import { EmptyState, Page } from '../components/ui'
-import { db } from '../db/db'
-import { bestSet, summarize, type WorkoutSummary } from '../gym/summaries'
-import { finishedOnly, useGymData } from '../gym/useGymData'
+import { bestSet, loadHistory, type WorkoutSummary } from '../gym/summaries'
+import { useGymData } from '../gym/useGymData'
 import { describeSet, fmtDuration, fmtTonnage } from '../lib/format'
-import type { WorkoutSet } from '../db/schema'
 
 export function History() {
-  const entries = useLiveQuery(async (): Promise<WorkoutSummary[]> => {
-    const [allWorkouts, allSets, exercises] = await Promise.all([db.workouts.toArray(), db.sets.toArray(), db.exercises.toArray()])
-    const { workouts, sets } = finishedOnly(allWorkouts, allSets)
-    const exMap = new Map(exercises.map((e) => [e.id, e]))
-    const byWorkout = new Map<string, WorkoutSet[]>()
-    for (const s of sets) byWorkout.set(s.workoutId, [...(byWorkout.get(s.workoutId) ?? []), s])
-    return workouts.map((w) => summarize(w, byWorkout.get(w.id) ?? [], exMap)).sort((a, b) => b.workout.startedAt - a.workout.startedAt)
-  })
+  const entries = useLiveQuery(loadHistory)
 
   const gym = useGymData()
   const months = new Map<string, WorkoutSummary[]>()
