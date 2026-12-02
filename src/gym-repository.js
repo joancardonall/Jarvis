@@ -150,13 +150,17 @@ export const GYM_CHANGES_SETS = `
     SELECT id FROM gym_workouts WHERE ${AFTER_CURSOR} ORDER BY received_xid, received_seq LIMIT $4)
   ORDER BY workout_id, exercise_order, set_number, id`;
 
-// Read methods for the coach tools (MCP, next phase).
-export const LIST_GYM_WORKOUTS = `
+// Read methods for the coach tools (src/gym-coach.js). Two fixed orders instead of SQL built
+// from input: oldest first, or newest first (the coach reads recent history first, so a limit
+// leaves out the oldest workouts, never the latest).
+const workoutsQuery = order => `
   SELECT ${WORKOUT_COLUMNS} FROM gym_workouts
   WHERE owner_id = $1 AND started_at >= $2::timestamptz AND started_at < $3::timestamptz
     AND ($4::text IS NULL OR status = $4::text)
-  ORDER BY started_at, id
+  ORDER BY started_at ${order}, id ${order}
   LIMIT $5`;
+export const LIST_GYM_WORKOUTS = workoutsQuery('ASC');
+export const LIST_GYM_WORKOUTS_NEWEST = workoutsQuery('DESC');
 export const LIST_GYM_SETS = `
   SELECT ${SET_COLUMNS} FROM gym_sets
   WHERE owner_id = $1 AND workout_id = ANY($2::uuid[]) AND status = 'active'
@@ -167,10 +171,10 @@ export const LIST_GYM_EXERCISES = `
   ORDER BY lower(name), id
   LIMIT $3`;
 // Every active set of one exercise in workouts that were done (not discarded), oldest first,
-// with the start of its workout so progress can be drawn over time.
+// with the start and end of its workout so progress can be drawn over time.
 export const LIST_GYM_EXERCISE_SETS = `
   SELECT s.id, s.workout_id, s.exercise_id, s.exercise_order, s.set_number, s.kind, s.weight_kg, s.reps,
-         s.seconds, s.rpe, s.notes, s.completed_at, w.started_at
+         s.seconds, s.rpe, s.notes, s.completed_at, w.started_at, w.ended_at
   FROM gym_sets s
   JOIN gym_workouts w ON w.id = s.workout_id AND w.owner_id = s.owner_id
   WHERE s.owner_id = $1 AND s.exercise_id = $2 AND s.status = 'active' AND w.status = 'done'
@@ -217,8 +221,8 @@ export function gymOperations(run, transaction) {
       ], { readOnly: true });
       return { exercises, templates, workouts, sets };
     },
-    listGymWorkouts(owner, { from, to, status = 'done', limit }) {
-      return query(LIST_GYM_WORKOUTS, [owner, from, to, status, limit]);
+    listGymWorkouts(owner, { from, to, status = 'done', limit, newestFirst = false }) {
+      return query(newestFirst ? LIST_GYM_WORKOUTS_NEWEST : LIST_GYM_WORKOUTS, [owner, from, to, status, limit]);
     },
     listGymSets(owner, workoutIds) {
       return workoutIds.length ? query(LIST_GYM_SETS, [owner, workoutIds]) : Promise.resolve([]);
