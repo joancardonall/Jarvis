@@ -136,12 +136,12 @@ Desplegat (2026-11-25): OAuth amb GitHub (D023), projectes, tasques, memòria i 
 (D024–D026), política de dades (D027, **aprovada**) i universitat (D028), fusionats a main.
 **Principi de producte (D030, 2026-11-30):** el que pot fer un connector de Claude es fa amb el
 connector; Jarvis és la memòria de treball de Claude. La integració de Google Calendar al
-backend (branca `feat/calendar`) està descartada. Implementat a la branca
-`feat/working-memory`, sense desplegar: estat actual del projecte, registre de sessions,
+backend (branca `feat/calendar`) està descartada. Desplegat el 2026-11-30 des de
+`feat/working-memory` (no fusionada a main): estat actual del projecte, registre de sessions,
 procedència de les notes i guia d'ús per a Claude amb les regles de comportament aprovades
-(D031). **Següent tasca:** que l'usuari confirmi la posada en marxa de D031 (migració 005,
-desplegament, Skill) seguint `docs/DEVELOPMENT.md` i fer-ne l'avaluació manual. El bloc
-d'entrenaments està pendent de definir. Publicar, pujar secrets, migrar la BD real i fusionar a
+(D031). En curs: app de gimnàs (`docs/GYM_APP.md`, aprovada). **Prioritat (2026-12-02):** la
+primera funcionalitat d'ús real és l'entrenador personal (gimnàs, Garmin, calendari i feines);
+abast pendent de definir. **Següent tasca:** avaluació manual de D031. Publicar, pujar secrets, migrar la BD real i fusionar a
 main els executa o els confirma l'usuari.
 
 Regles que s'han de mantenir en qualsevol canvi:
