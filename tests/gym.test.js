@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memoryRepository, ownerA, ownerB, setup } from './helpers.js';
+import { memoryRepository, ownerA, ownerB, setup, token as devToken } from './helpers.js';
+import { audienceFor, isAllowedRedirect } from '../src/oauth.js';
 import { at, exercise, exerciseGymStorage, gymNow, set, template, workout, allChanges } from './gym-storage.js';
 import { createGymService, decodeCursor, encodeCursor } from '../src/gym.js';
 
@@ -185,4 +186,184 @@ test('HTTP: sync and changes routes, body limits only raised for sync', async ()
   const other = await gymSetup(repository, ownerB);
   const foreign = await (await other.request('/api/v1/gym/changes')).json();
   assert.deepEqual([foreign.exercises, foreign.workouts], [[], []]);
+});
+
+// --- App-scoped tokens (decision G4). Simulated GitHub and in-memory storage, as in oauth.test.js.
+const origin = 'https://jarvis.example';
+const gymCallback = `${origin}/gym/callback`;
+const claudeCallback = 'https://claude.ai/api/mcp/auth_callback';
+const form = values => ({ method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams(values).toString() });
+const cookieOf = (response, name) => response.headers.getSetCookie().find(cookie => cookie.startsWith(`${name}=`))?.split(';')[0];
+
+async function oauthServer() {
+  const repository = memoryRepository();
+  let now = gymNow;
+  const api = await setup(repository, ownerA, { clock: () => now });
+  api.env.DEV_TOKEN_EXPIRES_AT = new Date(gymNow + 86400_000).toISOString();
+  const send = (path, init = {}) => api.app.fetch(new Request(new URL(path, origin), init), api.env);
+  return { ...api, repository, send, advance: ms => { now += ms; } };
+}
+
+async function register(app, redirect, headers = {}) {
+  return app.send('/oauth/register', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ client_name: 'Synthetic gym app', redirect_uris: [redirect] }) });
+}
+
+// Registration, consent, GitHub (simulated), callback and code exchange for one redirect.
+async function connect(app, redirect, extra = {}) {
+  const { client_id: clientId } = await (await register(app, redirect)).json();
+  const verifier = 'v'.repeat(43) + crypto.randomUUID().replaceAll('-', '');
+  const challenge = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))).toString('base64url');
+  const consent = await app.send('/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId,
+    redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'synthetic-state', ...extra }));
+  assert.equal(consent.status, 200);
+  const html = await consent.text();
+  const approved = await app.send('/oauth/authorize', { ...form({ request: /name="request" value="([^"]+)"/.exec(html)[1],
+    confirmed: 'yes' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin,
+    Cookie: cookieOf(consent, '__Host-jarvis_csrf') } });
+  assert.equal(approved.status, 303);
+  const state = new URL(approved.headers.get('Location')).searchParams.get('state');
+  const callback = await app.send(`/oauth/callback?code=github-code&state=${state}`,
+    { headers: { Cookie: cookieOf(approved, '__Host-jarvis_login') } });
+  assert.equal(callback.status, 302);
+  const location = new URL(callback.headers.get('Location'));
+  assert.equal(location.origin + location.pathname, redirect);
+  const tokens = await (await app.send('/oauth/token', form({ grant_type: 'authorization_code',
+    code: location.searchParams.get('code'), client_id: clientId, redirect_uri: redirect, code_verifier: verifier, ...extra }))).json();
+  assert.ok(tokens.access_token, JSON.stringify(tokens));
+  return { clientId, html, tokens };
+}
+
+const bearer = (credential, headers = {}) => ({ headers: { Authorization: `Bearer ${credential}`, ...headers } });
+const call = (app, path, credential, { method = 'GET', body, headers = {} } = {}) => app.send(path, { method,
+  headers: { Authorization: `Bearer ${credential}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+test('G4: only the exact gym callback of this server is an allowed redirect', async () => {
+  assert.equal(isAllowedRedirect(gymCallback, origin), true);
+  assert.equal(isAllowedRedirect(gymCallback), false); // never without knowing the server's own origin
+  for (const refused of [`${gymCallback}/`, `${gymCallback}?x`, `${gymCallback}?`, `${gymCallback}x`, `${gymCallback}#x`,
+    `${origin}/GYM/callback`, `${origin}/gym/Callback`, `${origin}/gym/callback%2F`, `${origin}//gym/callback`,
+    `${origin}/gym/../gym/callback`, `${origin}/gym/./callback`, `${origin}:443/gym/callback`, `${origin}:444/gym/callback`,
+    'http://jarvis.example/gym/callback', 'https://evil.example/gym/callback', 'https://jarvis.example.evil.example/gym/callback',
+    'https://user@jarvis.example/gym/callback', `${origin}/gym/`, `${origin}/gym`, `${origin}/callback`, ` ${gymCallback}`]) {
+    assert.equal(isAllowedRedirect(refused, origin), false, refused);
+  }
+  // The audience is 'gym' only for that exact address; Claude and loopback stay 'full'.
+  assert.equal(audienceFor(gymCallback, origin), 'gym');
+  for (const redirect of [claudeCallback, 'http://localhost:3118/callback', `${gymCallback}/`, 'https://evil.example/gym/callback']) {
+    assert.equal(audienceFor(redirect, origin), 'full', redirect);
+  }
+  // Local development (wrangler dev): the same rule with the loopback origin.
+  assert.equal(audienceFor('http://localhost:8787/gym/callback', 'http://localhost:8787'), 'gym');
+  assert.equal(audienceFor('http://localhost:5173/gym/callback', 'http://localhost:8787'), 'full');
+
+  const app = await oauthServer();
+  assert.equal((await register(app, gymCallback)).status, 201);
+  for (const redirect of ['https://evil.example/gym/callback', `${gymCallback}/`, `${gymCallback}?x`, `${gymCallback}x`,
+    'http://jarvis.example/gym/callback']) {
+    assert.equal((await register(app, redirect)).status, 400, redirect);
+  }
+  // A client registered for the gym callback of one server cannot use it on another host with the
+  // same signing key, nor ask for a variant of the address.
+  const { client_id: clientId } = await (await register(app, gymCallback)).json();
+  const authorize = (base, redirect) => app.app.fetch(new Request(`${base}/oauth/authorize?` + new URLSearchParams({
+    response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: 'c'.repeat(43),
+    code_challenge_method: 'S256' })), app.env);
+  assert.equal((await authorize(origin, gymCallback)).status, 200);
+  assert.equal((await authorize('https://other.example', gymCallback)).status, 400);
+  assert.equal((await authorize('https://other.example', 'https://other.example/gym/callback')).status, 400);
+  for (const variant of [`${gymCallback}/`, `${gymCallback}?x=1`, `${gymCallback}x`]) {
+    assert.equal((await authorize(origin, variant)).status, 400, variant);
+  }
+});
+
+test('G4: a gym token works only on /api/v1/gym/*, keeps its audience on refresh, and a full token keeps working', async () => {
+  const app = await oauthServer();
+  // The client cannot choose its audience: extra parameters are ignored, the redirect decides.
+  const gym = await connect(app, gymCallback, { scope: 'full', audience: 'full' });
+  assert.match(gym.html, /app de gimnàs/);
+  assert.match(gym.html, /Accés limitat a les dades d’entrenament/);
+  assert.match(gym.html, /no podrà veure ni canviar projectes, tasques, notes ni assignatures/);
+  assert.deepEqual(app.repository.grants.map(grant => grant.audience), ['gym']);
+
+  const limited = async credential => {
+    assert.equal((await call(app, '/api/v1/gym/changes', credential)).status, 200);
+    assert.equal((await call(app, '/api/v1/gym/sync', credential, { method: 'POST', body: { exercises: [exercise()] } })).status, 200);
+    for (const [path, method, body] of [['/mcp', 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' }], ['/mcp', 'GET'],
+      ['/api/v1/projects', 'GET'], ['/api/v1/projects', 'POST', { name: 'Synthetic' }], ['/api/v1/export', 'GET'],
+      ['/api/v1/tasks', 'GET'], ['/api/v1/notes', 'GET'], ['/api/v1/courses', 'GET'], ['/api/v1/daily-summary', 'GET'],
+      ['/api/v1/daily-summary/send', 'POST', {}], ['/api/v1/unknown', 'GET'], ['/api/v1/gym', 'GET'],
+      ['/api/v1/gym/../projects', 'GET'], ['/api/v1/gym/%2e%2e/export', 'GET'], ['/api/v1/gym%2F..%2Fexport', 'GET'],
+      ['/api/v1/gymnastics/sync', 'GET'], ['/api/v2/gym/changes', 'GET']]) {
+      const response = await call(app, path, credential, { method, body });
+      assert.equal(response.status, 403, `${method} ${path}`);
+      assert.deepEqual(await response.json(), { error: 'insufficient_scope' });
+    }
+  };
+  await limited(gym.tokens.access_token);
+  assert.equal(app.repository.rows.size, 0); // nothing outside the gym data was written
+
+  // Refresh: the new tokens belong to the same connection, still limited.
+  const renew = refresh => app.send('/oauth/token', form({ grant_type: 'refresh_token', refresh_token: refresh, client_id: gym.clientId }));
+  const renewed = await (await renew(gym.tokens.refresh_token)).json();
+  await limited(renewed.access_token);
+  // Retry within the grace window (lost response) keeps the audience as well.
+  app.advance(1000);
+  const retried = await (await renew(gym.tokens.refresh_token)).json();
+  await limited(retried.access_token);
+  assert.deepEqual(app.repository.grants.map(grant => grant.audience), ['gym']);
+
+  // Claude's connection is 'full': everything, including the gym routes.
+  const claude = await connect(app, claudeCallback);
+  assert.doesNotMatch(claude.html, /gimnàs/);
+  assert.equal(app.repository.grants.at(-1).audience, 'full');
+  assert.equal((await call(app, '/api/v1/projects', claude.tokens.access_token, { method: 'POST', body: { name: 'Synthetic' } })).status, 201);
+  assert.equal((await call(app, '/api/v1/gym/changes', claude.tokens.access_token)).status, 200);
+  const ping = await call(app, '/mcp', claude.tokens.access_token, { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'ping' },
+    headers: { Accept: 'application/json, text/event-stream' } });
+  assert.notEqual(ping.status, 403);
+  // The development token is 'full' too.
+  assert.equal((await app.send('/api/v1/gym/changes', bearer(devToken))).status, 200);
+  assert.equal((await app.send('/api/v1/projects', bearer(devToken))).status, 200);
+  // An unexpected stored value never grants anything (fails closed).
+  app.repository.grants[0].audience = 'admin';
+  assert.equal((await call(app, '/api/v1/gym/changes', retried.access_token)).status, 403);
+  assert.equal((await call(app, '/api/v1/projects', retried.access_token)).status, 403);
+});
+
+test('G4: the same-origin Origin header is accepted only on the gym API, token and registration', async () => {
+  const app = await oauthServer();
+  const gym = await connect(app, gymCallback);
+  const access = gym.tokens.access_token;
+  const sameOrigin = { Origin: origin };
+  // Allowed for the app.
+  assert.equal((await call(app, '/api/v1/gym/changes', access, { headers: sameOrigin })).status, 200);
+  assert.equal((await call(app, '/api/v1/gym/sync', access, { method: 'POST', body: {}, headers: sameOrigin })).status, 200);
+  assert.equal((await register(app, gymCallback, sameOrigin)).status, 201);
+  const refreshed = await app.send('/oauth/token', { ...form({ grant_type: 'refresh_token', refresh_token: gym.tokens.refresh_token,
+    client_id: gym.clientId }), headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...sameOrigin } });
+  assert.equal(refreshed.status, 200);
+  // Everything else with Origin stays refused, as before.
+  const full = await connect(app, claudeCallback);
+  for (const [path, init] of [
+    ['/api/v1/projects', bearer(full.tokens.access_token, sameOrigin)],
+    ['/api/v1/export', bearer(full.tokens.access_token, sameOrigin)],
+    ['/mcp', { method: 'POST', ...bearer(full.tokens.access_token, { ...sameOrigin, 'Content-Type': 'application/json' }), body: '{}' }],
+    ['/oauth/authorize?client_id=x', { headers: sameOrigin }],
+    ['/oauth/callback', { headers: sameOrigin }],
+    ['/oauth/register', { headers: sameOrigin }],
+    ['/oauth/token', { headers: sameOrigin }],
+    ['/.well-known/oauth-authorization-server', { headers: sameOrigin }],
+    ['/api/v1/gym/changes', bearer(access, { Origin: 'https://evil.example' })],
+    ['/api/v1/gym/changes', bearer(access, { Origin: 'null' })],
+    ['/api/v1/gym/changes', bearer(access, { Origin: 'http://jarvis.example' })],
+    ['/oauth/token', { ...form({}), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://evil.example' } }],
+    ['/oauth/register', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' }, body: '{}' }],
+  ]) {
+    const response = await app.send(path, init);
+    assert.equal(response.status, 403, `${init.method ?? 'GET'} ${path} ${init.headers?.Origin}`);
+    assert.deepEqual(await response.json(), { error: 'origin_forbidden' });
+  }
 });

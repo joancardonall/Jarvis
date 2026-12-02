@@ -16,9 +16,11 @@ export const createValues = data => [data.id, data.owner_id, data.name, data.des
 
 // OAuth grants: one row per authorized client connection. Only SHA-256 hashes of codes and
 // tokens are stored. The current time is always a parameter so behaviour is testable.
+// The audience ('full' or 'gym', decision G4) is decided by the server when the connection is
+// created and never changes afterwards: token renewals update the same row.
 export const CREATE_GRANT = `
-  INSERT INTO oauth_grants (id, owner_id, client_hash, redirect_uri, code_hash, code_challenge, code_expires_at)
-  VALUES ($1, $2, $3, $4, $5, $6, $7)`;
+  INSERT INTO oauth_grants (id, owner_id, client_hash, redirect_uri, code_hash, code_challenge, code_expires_at, audience)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`;
 export const FIND_GRANT_BY_CODE = 'SELECT * FROM oauth_grants WHERE code_hash = $1';
 // Single use is enforced here: the row matches only while the code has never been used.
 export const REDEEM_CODE = `
@@ -27,7 +29,7 @@ export const REDEEM_CODE = `
   WHERE code_hash = $1 AND code_used_at IS NULL AND revoked_at IS NULL AND code_expires_at > $2
   RETURNING id`;
 export const FIND_GRANT_BY_ACCESS = `
-  SELECT id, owner_id FROM oauth_grants
+  SELECT id, owner_id, audience FROM oauth_grants
   WHERE access_hash = $1 AND access_expires_at > $2 AND revoked_at IS NULL`;
 // Normal renewal: the presented refresh token is the current one and becomes the previous one.
 export const ROTATE_REFRESH = `
@@ -53,7 +55,7 @@ export const REVOKE_REUSED_REFRESH = `
 export const REVOKE_GRANT = 'UPDATE oauth_grants SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL';
 
 export const grantValues = grant => [grant.id, grant.owner_id, grant.client_hash, grant.redirect_uri,
-  grant.code_hash, grant.code_challenge, grant.code_expires_at];
+  grant.code_hash, grant.code_challenge, grant.code_expires_at, grant.audience ?? 'full'];
 export const redeemValues = (codeHash, tokens, now) => [codeHash, now, tokens.access_hash,
   tokens.access_expires_at, tokens.refresh_hash, tokens.refresh_expires_at];
 export const rotateValues = (refreshHash, clientHash, tokens, now) => [refreshHash, now, tokens.refresh_hash,
