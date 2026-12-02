@@ -162,7 +162,9 @@ publicat. Confirmat per l'usuari («ja ho he provat i funciona»); l'agent no ha
   Claude les va seguir totes no consta).
 - `test:postgres` i `test:ops` no s'han executat en aquesta branca (no toca la base de dades).
 
-**Pendent de l'usuari:** pujar la Skill nova si encara no s'ha fet; revisar les cinc regles d'entrenador de [COACH](COACH.md); renovar la clau de
+**Skill:** l'usuari va pujar la versió de `main` (regles de D031, D033 i D034) el 2026-12-02.
+
+**Pendent de l'usuari:** revisar les cinc regles d'entrenador de [COACH](COACH.md); renovar la clau de
 Garmin abans que caduqui (2027-12 com a màxim). **Integració amb D034:** `feat/gym-app` ja incorpora aquesta
 branca (un sol Worker). Un token `gym` rep `403 insufficient_scope` a `/mcp` i a la resta de rutes (provat) i, per
 la mateixa regla de prefix, a `/api/v1/garmin/*` (sense prova pròpia; vegeu la secció de D034), i el text de la guia es va ajustar al límit de les proves
@@ -243,8 +245,8 @@ la Skill i el text de preferències no s'han provat amb el compte de l'usuari.
 
 **Avaluació manual:** pendent (registrar-hi aquí els resultats).
 
-**Pendent de l'usuari:** pujar la Skill (si no s'ha fet), fer l'avaluació manual i decidir
-quan es fusiona `feat/working-memory` a main (la branca del gimnàs en surt).
+**Pendent de l'usuari:** fer l'avaluació manual. La Skill es va pujar el 2026-12-02 i
+`feat/working-memory` es va fusionar a main el mateix dia (amb D033).
 
 ## Inventari de Neon — 2026-12-02
 
