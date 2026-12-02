@@ -1,0 +1,92 @@
+{
+  "exercises": [
+    {
+      "id": "0b7c6a52-6f0e-4d0a-9a43-1f2e3d4c5b6a",
+      "name": "Bench Press (Barbell)",
+      "kind": "weight_reps",
+      "muscle_group": "chest",
+      "secondary_muscles": ["triceps"],
+      "rest_seconds": 120,
+      "status": "active",
+      "updated_at": "2026-12-02T16:30:00.000Z"
+    },
+    {
+      "id": "1c8d7b63-7a1f-4e1b-8b54-2a3f4e5d6c7b",
+      "name": "Pull Up",
+      "kind": "bodyweight_plus",
+      "muscle_group": "lats",
+      "secondary_muscles": null,
+      "rest_seconds": 90,
+      "status": "archived",
+      "updated_at": "2026-12-01T09:00:00.000Z"
+    }
+  ],
+  "templates": [
+    {
+      "id": "2d9e8c74-8b2a-4f2c-9c65-3b4a5f6e7d8c",
+      "name": "Push",
+      "folder": null,
+      "exercises": [
+        { "exercise_id": "0b7c6a52-6f0e-4d0a-9a43-1f2e3d4c5b6a", "sets": 3, "rest_seconds": null },
+        { "exercise_id": "1c8d7b63-7a1f-4e1b-8b54-2a3f4e5d6c7b", "sets": 4, "rest_seconds": 150 }
+      ],
+      "status": "active",
+      "updated_at": "2026-12-02T16:31:00.000Z"
+    }
+  ],
+  "workouts": [
+    {
+      "id": "3eaf9d85-9c3b-4a3d-8d76-4c5b6a7f8e9d",
+      "name": "Push",
+      "started_at": "2026-12-02T15:30:00.000Z",
+      "ended_at": "2026-12-02T16:30:00.000Z",
+      "template_id": null,
+      "notes": null,
+      "source": "app",
+      "external_id": null,
+      "status": "done",
+      "updated_at": "2026-12-02T16:30:00.000Z",
+      "sets": [
+        {
+          "id": "4fb0ae96-ad4c-4b4e-9e87-5d6c7b8a9f0e",
+          "exercise_id": "0b7c6a52-6f0e-4d0a-9a43-1f2e3d4c5b6a",
+          "exercise_order": 0,
+          "set_number": 1,
+          "kind": "normal",
+          "weight_kg": 80,
+          "reps": 10,
+          "seconds": null,
+          "rpe": null,
+          "notes": null,
+          "completed_at": "2026-12-02T15:40:00.000Z"
+        },
+        {
+          "id": "50c1bfa7-be5d-4c5f-8f98-6e7d8c9b0a1f",
+          "exercise_id": "0b7c6a52-6f0e-4d0a-9a43-1f2e3d4c5b6a",
+          "exercise_order": 0,
+          "set_number": 2,
+          "kind": "failure",
+          "weight_kg": 82.5,
+          "reps": 6,
+          "seconds": null,
+          "rpe": 9.5,
+          "notes": "Synthetic note",
+          "completed_at": null
+        }
+      ]
+    },
+    {
+      "id": "61d2c0b8-cf6e-4d60-9aa9-7f8e9dac1b20",
+      "name": "Imported session",
+      "started_at": "2026-11-30T14:46:00.000Z",
+      "ended_at": null,
+      "template_id": "2d9e8c74-8b2a-4f2c-9c65-3b4a5f6e7d8c",
+      "notes": "Line one\nLine two",
+      "source": "hevy",
+      "external_id": "hevy:2026-11-30T14:46:00.000Z",
+      "status": "discarded",
+      "updated_at": "2026-12-01T10:00:00.000Z",
+      "sets": []
+    }
+  ]
+}
