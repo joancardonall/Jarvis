@@ -85,7 +85,9 @@ async function navigate(path: string, init: RequestInit = {}) {
 /** Full sign-in as the user does it: app → consent page → approve → GitHub (simulated) → /gym/callback → app. */
 async function signIn(): Promise<{ consentHtml: string; callback: URL }> {
   const authorize = await beginSignIn(ORIGIN)
-  const consent = await navigate(authorize)
+  // Fetch Metadata a browser sends on these top-level navigations (the server refuses fetch-style requests here).
+  const nav = (site: string) => ({ 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': site })
+  const consent = await navigate(authorize, { headers: nav('same-origin') })
   expect(consent.status).toBe(200)
   const consentHtml = await consent.text()
   const sealed = /name="request" value="([^"]+)"/.exec(consentHtml)?.[1]
@@ -93,14 +95,14 @@ async function signIn(): Promise<{ consentHtml: string; callback: URL }> {
   expect(sealed && csrf).toBeTruthy()
   const approved = await navigate('/oauth/authorize', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: ORIGIN, Cookie: csrf! },
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: ORIGIN, Cookie: csrf!, ...nav('same-origin') },
     body: new URLSearchParams({ request: sealed!, confirmed: 'yes' }).toString(),
   })
   expect(approved.status).toBe(303)
   const github = new URL(approved.headers.get('Location')!)
   expect(github.origin).toBe('https://github.com')
   const login = cookieOf(approved, '__Host-jarvis_login')!
-  const back = await navigate(`/oauth/callback?code=github-code&state=${github.searchParams.get('state')}`, { headers: { Cookie: login } })
+  const back = await navigate(`/oauth/callback?code=github-code&state=${github.searchParams.get('state')}`, { headers: { Cookie: login, ...nav('cross-site') } })
   expect(back.status).toBe(302)
   const callback = new URL(back.headers.get('Location')!)
   const result = await completeSignIn(callback.search, ORIGIN)
@@ -367,6 +369,44 @@ describe('sync: the app engine against the real gym API', () => {
     expect(await pullChanges()).toBe('ok')
     expect(log[0]).toMatchObject({ path: '/api/v1/gym/changes', status: 422 })
     expect(await snapshot()).toEqual(phoneOne)
+  })
+
+  it('two phones: a local edit that lost (stale) is replaced by the stored version from `current`, never kept diverged', async () => {
+    await signIn()
+    const bench = await createExercise('Bench Press (Barbell)')
+    const push = await saveTemplate({ name: 'Push', exercises: [{ exerciseId: bench, sets: 3 }] })
+    const workoutId = await recordWorkout(push, [{ weight: 80, reps: 10 }])
+    expect(await requestSync()).toBe('ok')
+    const synced = (await db.workouts.get(workoutId))!
+    const syncedSets = await db.sets.where('workoutId').equals(workoutId).toArray()
+
+    // Phone A edits the workout offline (rename and remove a set): it waits in A's outbox.
+    await updateWorkoutInfo(workoutId, { name: 'Phone A edit' })
+    await removeSet(syncedSets[0].id)
+    // Meanwhile phone B uploads a newer version with other changes (keeps only the last set, renamed).
+    const keptByB = syncedSets.slice(-1)
+    const phoneB = { ...workoutToWire(synced, keptByB)!, name: 'Phone B edit', updated_at: new Date(Date.now() + 60_000).toISOString() }
+    const uploadB = await apiCall('/api/v1/gym/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workouts: [phoneB] }) })
+    expect((await uploadB.json()).accepted.workouts).toEqual([workoutId])
+
+    // A pulls first: B's version is skipped (A's own edit is still in the outbox) and the cursor moves past it.
+    expect(await pullChanges()).toBe('ok')
+    expect((await db.workouts.get(workoutId))!.name).toBe('Phone A edit')
+    // A pushes: the server answers stale and sends the stored version, which A adopts (B's sets, B's name).
+    log = []
+    expect(await flushOutbox()).toBe('ok')
+    expect(await db.outbox.count()).toBe(0)
+    expect((await db.workouts.get(workoutId))!.name).toBe('Phone B edit')
+    expect((await db.sets.where('workoutId').equals(workoutId).toArray()).map((s) => s.id)).toEqual(keptByB.map((s) => s.id))
+    expect(serverWorkout(workoutId).name).toBe('Phone B edit')
+    // Nothing else arrives later, and a third phone that downloads everything sees exactly the same data.
+    expect(await pullChanges()).toBe('ok')
+    const phoneA = await snapshot()
+    await freshDevice()
+    await signIn()
+    expect(await requestSync()).toBe('ok')
+    expect(await snapshot()).toEqual(phoneA)
   })
 
   it('server rejections surface in the outbox with their reason and are not retried automatically', async () => {

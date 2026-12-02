@@ -187,7 +187,7 @@ export function createGymService(repository, clock = Date.now) {
           else rejected.push({ type, id: rawId(raw), reason });
         }
       }
-      const outcomes = await repository.syncGym(owner, valid, new Date(now));
+      const { outcomes, current: stored } = await repository.syncGym(owner, valid, new Date(now));
       const accepted = { exercises: [], templates: [], workouts: [] };
       const stale = { exercises: [], templates: [], workouts: [] };
       for (const { type, id: itemId, outcome } of outcomes) {
@@ -195,7 +195,17 @@ export function createGymService(repository, clock = Date.now) {
         else if (outcome === 'stale') stale[`${type}s`].push(itemId);
         else rejected.push({ type, id: itemId, reason: outcome });
       }
-      return { accepted, stale, rejected, server_time: new Date(now).toISOString() };
+      // `current`: the stored version of each stale item, in the same shape as GET /changes
+      // (workouts with their active sets), so the phone replaces its losing local version instead
+      // of keeping it for ever. Only ids listed in `stale`, and only this owner's rows (the SQL
+      // filters by owner; an item missing here is simply not sent).
+      const isStale = (list, row) => stale[list].includes(row.id);
+      const current = {
+        exercises: stored.exercises.filter(row => isStale('exercises', row)).map(exerciseView),
+        templates: stored.templates.filter(row => isStale('templates', row)).map(templateView),
+        workouts: stored.workouts.filter(row => isStale('workouts', row)).map(row => workoutView(row, stored.sets)),
+      };
+      return { accepted, stale, current, rejected, server_time: new Date(now).toISOString() };
     },
 
     // GET /api/v1/gym/changes. Items in the order the server received them; a workout comes with

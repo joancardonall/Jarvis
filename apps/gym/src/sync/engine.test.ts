@@ -64,7 +64,47 @@ describe('flushOutbox', () => {
     expect(await db.outbox.count()).toBe(0)
   })
 
-  it('treats stale as done: the server already has an equal or newer version', async () => {
+  // A stale answer means the local version lost against a newer one from another device. The response carries the
+  // stored version in `current`; the phone must adopt it, not keep its own copy for ever.
+  const staleReply = (current: { exercises?: unknown[]; workouts?: unknown[] }, stale: { exercises?: string[]; workouts?: string[] },
+    beforeReply?: () => Promise<void>) =>
+    server.override('POST', '/api/v1/gym/sync', async () => {
+      await beforeReply?.()
+      return new Response(JSON.stringify({
+        accepted: { exercises: [], templates: [], workouts: [] },
+        stale: { exercises: stale.exercises ?? [], templates: [], workouts: stale.workouts ?? [] },
+        current: { exercises: current.exercises ?? [], templates: [], workouts: current.workouts ?? [] },
+        rejected: [], server_time: new Date(T0).toISOString(),
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+
+  it('on stale, applies the server version from `current` (removed sets disappear) and then drops the entry', async () => {
+    await addWorkout(workout(10, { name: 'Local edit' }), [set(100, 10, 1), set(101, 10, 1, 2)])
+    const serverSets = [set(102, 10, 1, 1)]
+    const newer = workoutToWire(workout(10, { name: 'Edited on the other phone', updatedAt: T0 + 1000 }), serverSets)!
+    staleReply({ workouts: [newer] }, { workouts: [uuid(10)] })
+    expect(await flushOutbox()).toBe('ok')
+    expect(await db.outbox.count()).toBe(0)
+    expect(await db.workouts.get(uuid(10))).toMatchObject({ name: 'Edited on the other phone', updatedAt: T0 + 1000 })
+    expect((await db.sets.where('workoutId').equals(uuid(10)).toArray()).map((s) => s.id)).toEqual([uuid(102)])
+  })
+
+  it('on stale, keeps the entry and the newer local edit when the item was edited again during the upload', async () => {
+    await addExercise(exercise(1, { name: 'First local edit' }))
+    const newer = exerciseToWire(exercise(1, { name: 'Other phone', updatedAt: T0 + 1000 }))
+    staleReply({ exercises: [newer] }, { exercises: [uuid(1)] }, async () => {
+      // The user edits the exercise again while the request is in flight (new outbox revision).
+      await db.transaction('rw', [db.exercises, db.outbox], async () => {
+        await db.exercises.put(exercise(1, { name: 'Second local edit', updatedAt: T0 + 2000 }))
+        await enqueue('exercise', uuid(1))
+      })
+    })
+    expect(await flushOutbox()).toBe('ok')
+    expect(await db.outbox.get(`exercise:${uuid(1)}`)).toMatchObject({ rev: 2, state: 'pending' })
+    expect((await db.exercises.get(uuid(1)))!.name).toBe('Second local edit')
+  })
+
+  it('on stale without `current` (an older server), drops the entry as before', async () => {
     server.seed('exercise', exerciseToWire(exercise(1, { updatedAt: T0 + 1000 })))
     await addExercise(exercise(1))
     expect(await flushOutbox()).toBe('ok')
