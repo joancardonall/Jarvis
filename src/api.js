@@ -22,12 +22,15 @@ function filters(url, { numbers = ['limit'], booleans = [] } = {}) {
 }
 
 export async function handleApi(request, url, { services, owner, readJson, sendSummary }) {
-  const { projects, tasks, notes, summary, courses } = services;
+  const { projects, tasks, notes, summary, courses, garmin } = services;
   const [, collection, id, action, ...rest] = url.pathname.slice('/api/v1'.length).split('/');
   if (!url.pathname.startsWith('/api/v1/') || rest.length) throw new AppError(404, 'route_not_found');
-  // "daily-summary/send" is an action on a collection without ids; everything else is "<collection>/<id>[/<action>]".
-  const hasId = id && collection !== 'daily-summary';
-  const route = `${request.method} ${collection}${hasId ? '/:id' : id ? `/${id}` : ''}${action ? `/${action}` : ''}`;
+  // "daily-summary/send" is an action on a collection without ids, and "garmin/<resource>[/<id>]" names a
+  // fixed resource with an optional id at the end; everything else is "<collection>/<id>[/<action>]".
+  const fixed = collection === 'daily-summary' || collection === 'garmin';
+  const hasId = id && !fixed;
+  const lastIsId = action && collection === 'garmin';
+  const route = `${request.method} ${collection}${hasId ? '/:id' : id ? `/${id}` : ''}${lastIsId ? '/:id' : action ? `/${action}` : ''}`;
   // The idempotency key travels in a header, never in the JSON body.
   const creation = async code => {
     const body = objectBody(await readJson(request), code);
@@ -56,6 +59,11 @@ export async function handleApi(request, url, { services, owner, readJson, sendS
     case 'GET export': return [await services.exportData(owner)];
     case 'GET daily-summary': return [await summary.daily(owner, filters(url))];
     case 'POST daily-summary/send': return [await sendSummary(owner)];
+    // Live, read-only Garmin data (docs/COACH.md): nothing is stored.
+    case 'GET garmin/day': return [await garmin.day(owner, filters(url))];
+    case 'GET garmin/trend': return [await garmin.trend(owner, filters(url))];
+    case 'GET garmin/activities': return [await garmin.listActivities(owner, filters(url))];
+    case 'GET garmin/activities/:id': return [await garmin.activity(owner, { activity_id: action })];
     default: throw new AppError(404, 'route_not_found');
   }
 }

@@ -17,13 +17,15 @@ test('API create -> MCP get; MCP create -> new API instance get', async () => {
   try {
     const tools = (await client.listTools()).tools;
     assert.deepEqual(tools.map(t => t.name).sort(), ['jarvis.create_course', 'jarvis.create_project', 'jarvis.create_task',
-      'jarvis.export_data', 'jarvis.get_course_overview', 'jarvis.get_daily_summary', 'jarvis.get_project',
+      'jarvis.export_data', 'jarvis.garmin_get_activity', 'jarvis.garmin_get_day', 'jarvis.garmin_get_trend',
+      'jarvis.garmin_list_activities', 'jarvis.get_course_overview', 'jarvis.get_daily_summary', 'jarvis.get_project',
       'jarvis.get_project_overview', 'jarvis.list_courses', 'jarvis.list_projects', 'jarvis.list_tasks',
       'jarvis.save_course_group', 'jarvis.save_note', 'jarvis.search_notes', 'jarvis.send_daily_summary',
       'jarvis.update_course', 'jarvis.update_note', 'jarvis.update_project', 'jarvis.update_task']);
     // Read-only tools are declared as such so clients can allow them without confirmation.
     // export_data is left out on purpose: it returns everything at once, so clients should ask first.
     assert.deepEqual(tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name).sort(), [
+      'jarvis.garmin_get_activity', 'jarvis.garmin_get_day', 'jarvis.garmin_get_trend', 'jarvis.garmin_list_activities',
       'jarvis.get_course_overview', 'jarvis.get_daily_summary', 'jarvis.get_project', 'jarvis.get_project_overview',
       'jarvis.list_courses', 'jarvis.list_projects', 'jarvis.list_tasks', 'jarvis.search_notes']);
     const read = await client.callTool({ name: 'jarvis.get_project', arguments: { project_id: first.id } });

@@ -27,7 +27,7 @@ test('a new conversation can find, resume and change a project without knowing a
   const first = await api.connect();
   let bikeId;
   try {
-    assert.equal((await first.listTools()).tools.length, 19);
+    assert.equal((await first.listTools()).tools.length, 23);
     const bike = await call(first, 'create_project', { name: 'Muntar la bici', description: 'Comparar rodes i transmissió' });
     bikeId = bike.id;
     assert.equal(bike.priority, 'normal');
