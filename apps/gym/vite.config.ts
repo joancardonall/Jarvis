@@ -1,0 +1,88 @@
+/// <reference types="vitest/config" />
+import { copyFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { VitePWA } from 'vite-plugin-pwa'
+import { defineConfig, type Plugin } from 'vite'
+
+const BASE = '/gym/'
+const here = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+// Local `wrangler dev` of the Jarvis Worker.
+const LOCAL_WORKER = 'http://127.0.0.1:8787'
+
+/** Writes dist/_headers (security headers for Cloudflare static assets) next to dist/gym/. */
+function cloudflareHeaders(): Plugin {
+  return {
+    name: 'jarvis-gym-cloudflare-headers',
+    apply: 'build',
+    async closeBundle() {
+      await copyFile(here('./headers/_headers'), here('./dist/_headers'))
+    },
+  }
+}
+
+export default defineConfig({
+  base: BASE,
+  define: {
+    __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? 'dev'),
+  },
+  build: {
+    outDir: 'dist/gym',
+    emptyOutDir: true,
+    // Never inline assets as data: URLs; the CSP only allows files from our own origin.
+    assetsInlineLimit: 0,
+    rolldownOptions: {
+      // Two real pages, one bundle: /gym/ and /gym/callback.
+      input: { main: here('./index.html'), callback: here('./callback.html') },
+    },
+  },
+  server: {
+    proxy: {
+      '/api': LOCAL_WORKER,
+      '/oauth': LOCAL_WORKER,
+    },
+  },
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      // Registered from src/main.tsx through virtual:pwa-register: no inline script in the HTML.
+      injectRegister: false,
+      scope: BASE,
+      manifest: {
+        id: BASE,
+        name: 'Jarvis Gym',
+        short_name: 'Gym',
+        description: 'Gym training log that syncs with Jarvis',
+        start_url: BASE,
+        scope: BASE,
+        display: 'standalone',
+        orientation: 'portrait',
+        background_color: '#000000',
+        theme_color: '#000000',
+        icons: [
+          { src: 'pwa-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        // The plugin adds manifest.webmanifest itself.
+        globPatterns: ['**/*.{js,css,html,png,woff2}'],
+        // App shell only. Navigations inside /gym/ get the cached index.html (offline start); the callback page,
+        // /api/ and /oauth/ always go to the network. No runtime caching: API and OAuth answers are never stored.
+        navigateFallback: `${BASE}index.html`,
+        navigateFallbackAllowlist: [/^\/gym\//],
+        navigateFallbackDenylist: [/^\/gym\/callback/, /^\/api\//, /^\/oauth\//],
+        runtimeCaching: [],
+        cleanupOutdatedCaches: true,
+      },
+    }),
+    cloudflareHeaders(),
+  ],
+  test: {
+    environment: 'node',
+  },
+})
