@@ -7,6 +7,8 @@ import { uuid } from '../src/validation.js';
 import { memoryGym } from './memory-gym.js';
 import { exercise as gymExercise } from './gym-storage.js';
 import { createGymService } from '../src/gym.js';
+import { computePersonalRecords, gymStats } from '../src/gym-calc.js';
+import { createCoachService } from '../src/gym-coach.js';
 import { ownerA, ownerB } from './helpers.js';
 
 // Synthetic Hevy export written for these tests (invented workouts, no real data).
@@ -61,7 +63,8 @@ test('local times are converted to UTC in winter, in summer and at both clock ch
 test('the synthetic export is grouped into workouts with mapped sets', () => {
   const { workouts, errors, stats } = parseHevy(fixture);
   assert.deepEqual(errors, []);
-  assert.deepEqual(stats, { rows: 12, distance_rows: 1, superset_rows: 3, exercise_notes: 1, ambiguous_times: 2, skipped_times: 1 });
+  assert.deepEqual(stats, { rows: 12, distance_rows: 1, superset_rows: 3, exercise_notes: 1, ambiguous_times: 2, skipped_times: 1,
+    missing_end_times: 0 });
   // Sorted by start; a workout is every row with the same start time and title.
   assert.deepEqual(workouts.map(item => [item.title, item.started_at, item.ended_at, item.external_id]), [
     ['Synthetic Push 💪', '2030-01-15T17:00:00.000Z', '2030-01-15T18:05:00.000Z', 'hevy:2030-01-15T17:00:00.000Z'],
@@ -206,7 +209,7 @@ test('import: preview writes nothing, confirm writes through the sync rules, a s
   assert.equal(replay.reduce((sum, result) => sum + result.stale.exercises.length + result.stale.workouts.length, 0), 11);
   assert.deepEqual(Object.values(repository.gymRows).map(list => list.length), [7, 0, 4, 12]);
 
-  // An exercise the user renamed in the app after the import is still recognised by its id.
+  // An exercise renamed after the import (the app cannot rename; another sync client could) is still recognised by its id.
   const renamed = repository.gymRows.exercises.find(row => row.name === 'Plank');
   await gym.sync(ownerA, { exercises: [{ ...gymExercise(), id: renamed.id, name: 'Front Plank', kind: 'duration', muscle_group: 'core',
     updated_at: '2030-12-01T00:00:00.000Z' }] });
@@ -220,6 +223,52 @@ test('import: preview writes nothing, confirm writes through the sync rules, a s
   const theirs = await importHevy({ text: fixture, owner: ownerB, repository: other, confirm: true, clock });
   assert.equal(theirs.written.accepted.exercises, 6);
   assert.ok(other.gymRows.sets.some(set => set.exercise_id === bench.id));
+});
+
+test('a workout without an end time ends when it started; 0 s and 0 km carry no duration or distance', async () => {
+  const missingEnd = csv(row({ end_time: '' }), row({ end_time: '', set_index: '1' }),
+    row({ title: 'Synthetic Timed', start_time: '16 Jan 2030, 18:00', end_time: '16 Jan 2030, 19:00', exercise_title: 'Synthetic Hold',
+      weight_kg: '20', reps: '10', duration_seconds: '0', distance_km: '0' }),
+    row({ title: 'Synthetic Timed', start_time: '16 Jan 2030, 18:00', end_time: '16 Jan 2030, 19:00', exercise_title: 'Synthetic Hold',
+      set_index: '1', weight_kg: '20', reps: '10', duration_seconds: '0.0', distance_km: '0.0' }));
+  const parsed = parseHevy(missingEnd);
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual([parsed.workouts[0].started_at, parsed.workouts[0].ended_at], ['2030-01-15T17:00:00.000Z', '2030-01-15T17:00:00.000Z']);
+  assert.equal(parsed.stats.missing_end_times, 1);
+  assert.equal(parsed.stats.distance_rows, 0); // a 0 km distance loses nothing
+  const plan = planImport(parsed, { owner: ownerA, existingExercises: [], existingExternalIds: new Set() });
+  assert.equal(plan.exercises.find(item => item.name === 'Synthetic Hold').kind, 'weight_reps'); // 0 s is not a duration
+  assert.ok(plan.workouts[0].sets.every(set => set.completed_at === '2030-01-15T17:00:00.000Z'));
+  const preview = await importHevy({ text: missingEnd, owner: ownerA, repository: memoryGym(), clock });
+  assert.match(formatReport(preview, { timeZone: zone }).join('\n'), /1 workout without an end time: imported as ending when it started/);
+  assert.doesNotMatch(formatReport(preview, { timeZone: zone }).join('\n'), /distance_km/);
+});
+
+test('an imported history counts in the shared calculations and in the coach summary', async () => {
+  const repository = memoryGym();
+  // The fixture plus one workout without an end time (it must count as well).
+  const text = `${fixture.trimEnd()}\n${row({ title: 'Synthetic No End', start_time: '20 Nov 2030, 18:00', end_time: '',
+    exercise_title: 'Bench Press (Barbell)', weight_kg: '70', reps: '6' })}\n`;
+  const imported = await importHevy({ text, owner: ownerA, repository, confirm: true, clock });
+  assert.deepEqual(imported.written.rejected, []);
+  const gym = createGymService(repository, clock);
+  const { workouts } = await gym.listWorkouts(ownerA, { from: '2030-01-01T00:00:00.000Z', to: '2031-01-01T00:00:00.000Z',
+    include_sets: true, limit: 200 });
+  const { exercises } = await gym.listExercises(ownerA);
+  assert.equal(workouts.length, 5);
+  // Through src/gym-calc.js, as the app computes it.
+  const stats = gymStats('ALL', workouts, exercises, clock());
+  assert.equal(stats.workouts, 5);
+  assert.ok(stats.volume > 0, 'volume');
+  assert.ok(stats.prs > 0, 'records');
+  assert.ok(stats.muscles.some(item => item.sets_per_week > 0), 'sets per muscle');
+  assert.ok(computePersonalRecords(workouts, exercises).length > 0);
+  // Through the coach tool Claude uses.
+  const summary = await createCoachService(gym, clock).trainingSummary(ownerA, { range: 'ALL' });
+  assert.equal(summary.workouts, 5);
+  assert.ok(summary.working_sets > 0 && summary.volume_kg > 0, 'working sets and volume');
+  assert.ok(summary.sets_per_muscle_per_week.some(item => item.sets_per_week > 0), 'sets per muscle');
+  assert.ok(summary.personal_records.count > 0, 'records');
 });
 
 test('import refuses a malformed file before reading or writing anything', async () => {

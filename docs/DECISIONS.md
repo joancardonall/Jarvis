@@ -563,6 +563,7 @@ CSV exportat, que no entra mai a Git).
 domini diferent del de l'inici de sessió (ho va proposar la revisió de seguretat: tancaria del
 tot el risc d'un script dins de l'app que condueixi el consentiment, però obliga a obrir CORS i
 a dos desplegaments).
-**Conseqüències:** migració 006 (taules `gym_*`); 26 eines MCP amb D033; la política de
+**Conseqüències:** migracions 006 (taules `gym_*`) i 007 (identificador de la BD per al cursor de
+sincronització); 26 eines MCP amb D033; la política de
 seguretat de continguts (CSP) de l'app passa a ser un control de seguretat, no només higiene; cal
 construir l'app (`npm run gym:build`) abans de desplegar; còpia format 5.

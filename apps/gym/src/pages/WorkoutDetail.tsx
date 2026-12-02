@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { ChevronLeftIcon } from '../components/icons'
@@ -16,6 +16,7 @@ import {
   addExercise,
   addSet,
   discardWorkout,
+  dropEmptySets,
   removeExercise,
   removeSet,
   saveWorkoutAsTemplate,
@@ -25,6 +26,7 @@ import {
 import { SET_KIND_OPTIONS, describeSet, fmtDuration, fmtTonnage, setLabels } from '../lib/format'
 import { requestSync } from '../sync/engine'
 import { outboxKey } from '../sync/outbox'
+import { rejectionMessage } from '../sync/rejections'
 import { MAX_NAME_LENGTH, MAX_NOTES_LENGTH } from '../sync/wire'
 
 export function WorkoutDetail() {
@@ -49,7 +51,8 @@ export function WorkoutDetail() {
 
   function finishEditing() {
     setEditing(false)
-    void requestSync()
+    // Rows added but never filled are dropped, like unticked sets when a workout is finished.
+    void dropEmptySets(w.id).then(() => requestSync())
   }
 
   return (
@@ -78,7 +81,7 @@ export function WorkoutDetail() {
       {outbox && (
         <p className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${outbox.state === 'rejected' ? 'bg-danger/10 text-danger' : 'bg-[#f5b84d]/10 text-[#f5b84d]'}`}>
           {outbox.state === 'rejected'
-            ? `Jarvis refused this workout (${outbox.reason ?? 'rejected'}). It is kept on this phone.`
+            ? `Not on Jarvis: ${rejectionMessage(outbox.reason)} It is kept on this phone.`
             : 'Not yet on Jarvis. It is kept on this phone and uploads when there is a connection.'}
         </p>
       )}
@@ -96,7 +99,7 @@ export function WorkoutDetail() {
           {w.notes && <p className="whitespace-pre-line rounded-2xl bg-surface p-4 text-sm text-muted">{w.notes}</p>}
 
           <div className="flex flex-col gap-5 rounded-[20px] bg-surface p-4">
-            {s.blocks.map((b, i) => {
+            {s.blocks.map((block) => ({ ...block, sets: block.sets.filter((x) => x.done) })).filter((b) => b.sets.length).map((b, i) => {
               const labels = setLabels(b.sets)
               const showE1rm = b.exercise.kind === 'weight_reps'
               return (
@@ -166,6 +169,8 @@ function WorkoutEditor({ summary }: { summary: ReturnType<typeof summarize> }) {
   const [notes, setNotes] = useState(w.notes ?? '')
   const [picker, setPicker] = useState(false)
   const [kindSheet, setKindSheet] = useState<WorkoutSet | null>(null)
+  // Leaving the editor any other way (back, another tab) also drops the rows that were never filled.
+  useEffect(() => () => void dropEmptySets(w.id), [w.id])
   const field = 'flex h-9 items-center justify-center rounded-[10px] bg-raised text-[16px] font-semibold'
 
   return (

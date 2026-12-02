@@ -12,7 +12,8 @@ export async function migrationDefinition() {
 // Migrations applied after version 001, in order.
 const LATER_MIGRATIONS = [{ version: '002', file: '002_oauth_grants.sql' },
   { version: '003', file: '003_tasks_notes_summary.sql' }, { version: '004', file: '004_courses.sql' },
-  { version: '005', file: '005_working_memory.sql' }, { version: '006', file: '006_gym.sql' }];
+  { version: '005', file: '005_working_memory.sql' }, { version: '006', file: '006_gym.sql' },
+  { version: '007', file: '007_gym_sync_epoch.sql' }];
 const withoutTransaction = sql => sql.replace(/^BEGIN;\s*/, '').replace(/COMMIT;\s*$/, '');
 
 export async function laterMigrations() {
@@ -90,6 +91,9 @@ export const RUNTIME_GRANTS = [
      updated_at, received_at, received_xid, received_seq) ON public.gym_workouts TO jarvis_runtime`,
   `GRANT SELECT, INSERT, UPDATE (exercise_id, exercise_order, set_number, kind, weight_kg, reps, seconds, rpe, notes,
      completed_at, status, received_at) ON public.gym_sets TO jarvis_runtime`,
+  // Gym sync epoch (007): the identifier of this database written into every changes cursor. Read
+  // only: the Worker can never change it, so it cannot make old cursors valid again.
+  'GRANT SELECT ON public.gym_sync_epoch TO jarvis_runtime',
 ];
 // What `npm run db:verify` checks while connected AS the runtime role: every value must be true.
 // Exported so the operations test runs exactly the same query against a real cluster.
@@ -138,6 +142,10 @@ export const RUNTIME_PRIVILEGE_CHECK = `SELECT
     NOT has_table_privilege(current_user,'public.gym_exercises','DELETE') AS no_gym_exercise_delete,
     NOT has_table_privilege(current_user,'public.gym_templates','DELETE') AS no_gym_template_delete,
     NOT has_table_privilege(current_user,'public.oauth_grants','DELETE') AS no_grant_delete,
+    has_table_privilege(current_user,'public.gym_sync_epoch','SELECT') AS can_read_gym_epoch,
+    NOT has_table_privilege(current_user,'public.gym_sync_epoch','INSERT') AS no_gym_epoch_insert,
+    NOT has_table_privilege(current_user,'public.gym_sync_epoch','UPDATE') AS no_gym_epoch_update,
+    NOT has_table_privilege(current_user,'public.gym_sync_epoch','DELETE') AS no_gym_epoch_delete,
     NOT has_schema_privilege(current_user,'public','CREATE') AS no_ddl
     FROM pg_roles WHERE rolname=current_user`;
 
@@ -323,9 +331,14 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
   const count = async (text, values = [cutoff]) => (await client.query(text, values)).rowCount;
   const archivedProjects = "SELECT id FROM public.projects WHERE status = 'archived' AND updated_at < $1";
   const archivedCourses = "SELECT id FROM public.courses WHERE status = 'archived' AND updated_at < $1";
-  const discardedWorkouts = "SELECT id FROM public.gym_workouts WHERE status = 'discarded' AND updated_at < $1";
-  const archivedTemplate = "t.status = 'archived' AND t.updated_at < $1";
-  const archivedExercise = "e.status = 'archived' AND e.updated_at < $1";
+  // Gym rows are aged by received_at, the server's own instant of the last accepted write (the
+  // sync sets it on every version it stores, a change of status included), never by updated_at:
+  // updated_at is written by the phone, so anything holding a gym token could otherwise discard a
+  // workout with a months-old updated_at and have the next purge erase it at once, skipping the
+  // grace period of D027. Projects, courses, tasks and notes use updated_at, which only the server sets.
+  const discardedWorkouts = "SELECT id FROM public.gym_workouts WHERE status = 'discarded' AND received_at < $1";
+  const archivedTemplate = "t.status = 'archived' AND t.received_at < $1";
+  const archivedExercise = "e.status = 'archived' AND e.received_at < $1";
   await client.query('BEGIN');
   try {
     // A task or note inside an archived project (or course) that also belongs to a live course (or

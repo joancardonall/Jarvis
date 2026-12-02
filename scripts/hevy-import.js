@@ -155,7 +155,8 @@ function integer(value, min, max) {
 export function parseHevy(text, { timeZone = DEFAULT_TIME_ZONE } = {}) {
   checkTimeZone(timeZone);
   const errors = [];
-  const stats = { rows: 0, distance_rows: 0, superset_rows: 0, exercise_notes: 0, ambiguous_times: 0, skipped_times: 0 };
+  const stats = { rows: 0, distance_rows: 0, superset_rows: 0, exercise_notes: 0, ambiguous_times: 0, skipped_times: 0,
+    missing_end_times: 0 };
   let records;
   try { records = parseCsv(text); } catch (error) { return { workouts: [], errors: [{ line: error.line, code: error.message }], stats }; }
   // Lines that are completely empty (e.g. a blank line at the end) are ignored.
@@ -206,7 +207,8 @@ export function parseHevy(text, { timeZone = DEFAULT_TIME_ZONE } = {}) {
     if (exerciseNotes.length > 1000) fail(row, 'exercise_notes_too_long');
     if (errors.length > before) continue;
 
-    if (distance.value !== null) stats.distance_rows++;
+    // A 0 km distance carries nothing that is lost, so it is not counted as a dropped distance.
+    if (distance.value !== null && distance.value > 0) stats.distance_rows++;
     if (cell('superset_id').trim() !== '') stats.superset_rows++;
     // A workout is every row with the same start time and title.
     const key = `${cell('start_time').trim()}\u0000${title}`;
@@ -252,7 +254,13 @@ export function parseHevy(text, { timeZone = DEFAULT_TIME_ZONE } = {}) {
     if (externalIds.has(external_id)) fail(group.firstRow, 'two_workouts_with_the_same_start');
     externalIds.set(external_id, true);
     if (errors.length > before) continue;
-    workouts.push({ title: group.title, started_at: started.instant.toISOString(), ended_at: ended ? ended.instant.toISOString() : null,
+    // A workout without an end time (empty end_time) ends when it started. Hevy only exports
+    // finished workouts, and the shared calculations (src/gym-calc.js, the coach) ignore a workout
+    // without an end, while the app counted it: with ended_at = started_at both agree. Counted
+    // and shown in the preview.
+    if (!ended) stats.missing_end_times++;
+    workouts.push({ title: group.title, started_at: started.instant.toISOString(),
+      ended_at: (ended ? ended.instant : started.instant).toISOString(),
       notes: group.description || null, external_id, exercises: [...group.exercises.values()], sets: group.sets,
       firstRow: group.firstRow });
   }
@@ -285,12 +293,16 @@ export function planImport(parsed, { owner, existingExercises, existingExternalI
   const created = new Map();
   const matched = new Map();
   // Every exercise of the file, in order of first appearance (workouts are sorted by start).
-  const seconds = new Set(parsed.workouts.flatMap(item => item.sets.filter(set => set.seconds !== null).map(set => set.exerciseKey)));
+  // "Has a duration" means a positive one: Hevy can write 0 for an exercise timed as nothing.
+  const seconds = new Set(parsed.workouts.flatMap(item => item.sets.filter(set => set.seconds !== null && set.seconds > 0)
+    .map(set => set.exerciseKey)));
   for (const item of parsed.workouts) {
     for (const entry of item.exercises) {
       if (exerciseIds.has(entry.key)) continue;
       const existing = byName.get(entry.key);
-      // The id a previous run would have created: still found if the user renamed it in the app.
+      // The id a previous run would have created (deterministic). The app cannot rename exercises, so
+      // this is only a safety net for a stored name that no longer matches the file's (another sync
+      // client with a full token wrote a different name): the exercise is reused, never duplicated.
       const own = byId.get(deterministicUuid(owner, 'exercise', entry.key));
       const found = existing ?? own;
       if (found) {
@@ -316,14 +328,14 @@ export function planImport(parsed, { owner, existingExercises, existingExternalI
     source: 'hevy', external_id: item.external_id, status: 'done',
     // A fixed value (not "now"): a second run sends the same version and the server keeps the
     // stored one; an edit made later in the app is newer and always wins.
-    updated_at: item.ended_at ?? item.started_at,
+    updated_at: item.ended_at, // always set: parseHevy gives a missing end the start time
     sets: item.sets.map(set => ({
       id: deterministicUuid(owner, 'set', item.external_id, String(set.exercise_order), String(set.set_number)),
       exercise_id: exerciseIds.get(set.exerciseKey), exercise_order: set.exercise_order, set_number: set.set_number,
       kind: set.kind, weight_kg: set.weight_kg, reps: set.reps, seconds: set.seconds, rpe: set.rpe, notes: set.notes,
       // Hevy only exports sets that were done. The shared calculations count a set only when it has
-      // a completion time, so every imported set takes the end (or start) of its workout.
-      completed_at: item.ended_at ?? item.started_at })),
+      // a completion time, so every imported set takes the end of its workout.
+      completed_at: item.ended_at })),
   }));
   return {
     exercises, workouts,
@@ -438,6 +450,10 @@ export function formatReport(result, { timeZone }) {
   }
   if (stats.superset_rows) {
     notes.push(`${plural(stats.superset_rows, 'row')} with superset_id: supersets are not stored; those sets are imported as ordinary sets.`);
+  }
+  if (stats.missing_end_times) {
+    notes.push(`${plural(stats.missing_end_times, 'workout')} without an end time: imported as ending when it started ` +
+      '(counted as finished, with no duration).');
   }
   if (stats.exercise_notes) notes.push(`${plural(stats.exercise_notes, 'exercise note')} kept as the note of the first set of that exercise.`);
   if (stats.skipped_times) notes.push(`${plural(stats.skipped_times, 'time')} in the hour skipped by the spring clock change: moved one hour forward.`);
