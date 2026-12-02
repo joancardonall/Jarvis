@@ -100,6 +100,7 @@ const workoutListInput = z.object({
   from: instant, to: instant,
   include_sets: z.boolean().optional(),
   status: z.enum(['done', 'discarded', 'all']).optional(),
+  order: z.enum(['oldest', 'newest']).optional(),
   limit: limit.optional(),
 }).strict().refine(input => Date.parse(input.from) < Date.parse(input.to));
 const exerciseListInput = z.object({ status: z.enum(['active', 'archived', 'all']).optional(),
@@ -216,12 +217,14 @@ export function createGymService(repository, clock = Date.now) {
         has_more: items.length > max, server_time: new Date(now).toISOString() };
     },
 
-    // --- Read methods for the coach tools (MCP, next phase). Not exposed over HTTP yet.
-    // Workouts that started in [from, to), oldest first, optionally with their active sets.
+    // --- Read methods used by the coach tools (src/gym-coach.js).
+    // Workouts that started in [from, to), oldest first (or newest first with order 'newest'),
+    // optionally with their active sets.
     async listWorkouts(owner, input) {
-      const { from, to, include_sets = false, status = 'done', limit: max = 50 } =
+      const { from, to, include_sets = false, status = 'done', order = 'oldest', limit: max = 50 } =
         parse(workoutListInput, input, 'invalid_gym_filter');
-      const rows = await repository.listGymWorkouts(owner, { from, to, status: status === 'all' ? null : status, limit: max + 1 });
+      const rows = await repository.listGymWorkouts(owner, { from, to, status: status === 'all' ? null : status,
+        limit: max + 1, newestFirst: order === 'newest' });
       const workouts = rows.slice(0, max);
       const sets = include_sets ? await repository.listGymSets(owner, workouts.map(row => row.id)) : [];
       return { workouts: workouts.map(row => {
@@ -235,12 +238,12 @@ export function createGymService(repository, clock = Date.now) {
       const rows = await repository.listGymExercises(owner, { status: status === 'all' ? null : status, limit: max + 1 });
       return { exercises: rows.slice(0, max).map(exerciseView), truncated: rows.length > max };
     },
-    // Every active set of one exercise in done workouts, oldest first, with the workout start.
+    // Every active set of one exercise in done workouts, oldest first, with the workout start and end.
     async exerciseHistory(owner, input) {
       const { exercise_id, limit: max = 2000 } = parse(exerciseHistoryInput, input, 'invalid_gym_filter');
       const rows = await repository.listGymExerciseSets(owner, exercise_id, { limit: max + 1 });
       return { exercise_id, sets: rows.slice(0, max).map(row => ({ ...setView(row), workout_id: row.workout_id,
-        started_at: instantView(row.started_at) })), truncated: rows.length > max };
+        started_at: instantView(row.started_at), ended_at: instantView(row.ended_at) })), truncated: rows.length > max };
     },
   };
 }

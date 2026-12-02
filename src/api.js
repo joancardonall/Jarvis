@@ -23,7 +23,7 @@ function filters(url, { numbers = ['limit'], booleans = [] } = {}) {
 }
 
 export async function handleApi(request, url, { services, owner, readJson, sendSummary }) {
-  const { projects, tasks, notes, summary, courses, gym } = services;
+  const { projects, tasks, notes, summary, courses, gym, coach } = services;
   const [, collection, id, action, ...rest] = url.pathname.slice('/api/v1'.length).split('/');
   if (!url.pathname.startsWith('/api/v1/') || rest.length) throw new AppError(404, 'route_not_found');
   // "daily-summary/send" is an action on a collection without ids; everything else is "<collection>/<id>[/<action>]".
@@ -58,10 +58,15 @@ export async function handleApi(request, url, { services, owner, readJson, sendS
     case 'GET daily-summary': return [await summary.daily(owner, filters(url))];
     case 'POST daily-summary/send': return [await sendSummary(owner)];
     // Gym app (the only routes a 'gym' token may call, see index.js). Only the sync route accepts
-    // a body larger than 16 KiB.
+    // a body larger than 16 KiB. summary, exercise-history and workouts are the coach reads that
+    // the MCP tools also expose (src/gym-coach.js).
     case 'POST gym/:id': if (id === 'sync') return [await gym.sync(owner, await readJson(request, SYNC_MAX_BYTES))];
       throw new AppError(404, 'route_not_found');
-    case 'GET gym/:id': if (id === 'changes') return [await gym.changes(owner, filters(url))];
+    case 'GET gym/:id':
+      if (id === 'changes') return [await gym.changes(owner, filters(url))];
+      if (id === 'summary') return [await coach.trainingSummary(owner, filters(url))];
+      if (id === 'exercise-history') return [await coach.exerciseHistory(owner, filters(url, { numbers: ['sessions'] }))];
+      if (id === 'workouts') return [await coach.listWorkouts(owner, filters(url, { booleans: ['include_sets'] }))];
       throw new AppError(404, 'route_not_found');
     default: throw new AppError(404, 'route_not_found');
   }
