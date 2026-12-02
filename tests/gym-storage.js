@@ -62,10 +62,14 @@ export async function exerciseGymStorage(storage, owner, stranger) {
   assert.deepEqual(result.accepted.exercises, ids([bench, squat]));
   assert.deepEqual(result.rejected, []);
   assert.equal(result.server_time, new Date(gymNow).toISOString());
+  assert.deepEqual(result.current, { exercises: [], templates: [], workouts: [] }); // nothing was stale
   result = await sync({ exercises: [bench, squat] });
   assert.deepEqual([result.accepted.exercises, result.stale.exercises], [[], ids([bench, squat])]);
   result = await sync({ exercises: [{ ...bench, name: 'Older edit', updated_at: at(1, 9) }] });
   assert.deepEqual(result.stale.exercises, [bench.id]);
+  // A stale answer comes with the stored version, so the phone can replace its losing edit.
+  assert.deepEqual(result.current, { exercises: [{ ...bench, updated_at: new Date(bench.updated_at).toISOString() }],
+    templates: [], workouts: [] });
   const renamed = { ...bench, name: 'Synthetic Bench Press', secondary_muscles: ['triceps', 'shoulders'], rest_seconds: 90,
     updated_at: at(1, 11) };
   assert.deepEqual((await sync({ exercises: [renamed] })).accepted.exercises, [bench.id]);
@@ -104,6 +108,9 @@ export async function exerciseGymStorage(storage, owner, stranger) {
   result = await sync({ workouts: [{ ...w1, sets: [s1] }] });
   assert.deepEqual(result.stale.workouts, [w1.id]);
   assert.equal((await listed())[0].sets.length, 3);
+  // `current` holds the stored workout with ALL its active sets, in the GET /changes shape.
+  assert.deepEqual(result.current.workouts, [stored]);
+  assert.deepEqual([result.current.exercises, result.current.templates], [[], []]);
   // Newer version: s1 edited, s2 missing (discarded, not deleted), s4 new.
   const s4 = set(squat.id, { exercise_order: 1, set_number: 1, kind: 'warmup', weight_kg: 2.26796, reps: 12, rpe: 7.5 });
   const edited = { ...w1, updated_at: at(2, 12), name: 'Synthetic Push edited', sets: [{ ...s1, reps: 8 }, s3, s4] };
@@ -131,6 +138,9 @@ export async function exerciseGymStorage(storage, owner, stranger) {
   assert.deepEqual((await listed()).map(item => item.id), [w1.id, fine.id]);
   result = await gym.sync(stranger, { workouts: [{ ...w1, updated_at: at(9), sets: [] }] });
   assert.deepEqual(result.rejected, [{ type: 'workout', id: w1.id, reason: 'id_conflict' }]);
+  assert.deepEqual(result.current.workouts, []); // another owner's row is never returned
+  result = await gym.sync(stranger, { workouts: [{ ...w1, updated_at: at(1), sets: [] }] }); // older than the stored one
+  assert.deepEqual([result.rejected, result.current.workouts], [[{ type: 'workout', id: w1.id, reason: 'id_conflict' }], []]);
 
   // external_id is unique per owner (a reimport does not duplicate), not across owners.
   const imported = workout([set(bench.id, { weight_kg: 60 })], { source: 'hevy', external_id: 'hevy:2030-01-07T09:00:00Z',
