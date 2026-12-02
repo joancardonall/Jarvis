@@ -235,6 +235,20 @@ d'un script de l'app conduint el consentiment, però obliga a obrir CORS i a dos
 
 **Riscos residuals que s'accepten i es documenten:**
 
+- **Un script dins de l'app podria conduir una pantalla de consentiment en una finestra emergent**
+  (segona revisió, 2026-12-02; raonat llegint el codi, no provat en un navegador). El control de
+  navegació i la capçalera `Cross-Origin-Opener-Policy` de la pantalla de consentiment del gimnàs
+  són defensa en profunditat: suposen que tots els documents de l'app porten la seva pròpia
+  capçalera. Un script que ja s'executés a l'app (cal un XSS previ, i no se n'ha trobat cap) podria
+  fer servir la memòria cau del *service worker* per obtenir un document sense aquesta capçalera
+  i, des d'allà, obrir i manipular la pantalla de consentiment de Claude, que no en porta. El dany
+  és acotat: el codi d'accés només s'entrega a Claude, a una adreça local o a `/gym/callback`.
+  Solucions possibles, **pendents de decisió de l'usuari**: posar la capçalera també a la pantalla
+  de consentiment de Claude (cal provar abans que Claude web continua connectant) o servir l'app
+  des d'un altre domini (canvia G1).
+- **Restauració feta des del panell de Neon** (branca o punt en el temps): copia l'identificador
+  de la base de dades, de manera que els cursors dels mòbils no es reinicien sols; només
+  `npm run db:restore` en genera un de nou.
 - **Text desat que torna a Claude.** Els noms d'exercici i les notes de les sèries i dels
   entrenaments (inclosos els importats de Hevy) són text escrit per una persona o per una
   exportació, i les eines d'entrenament el retornen al model. Podria contenir frases que sembli que

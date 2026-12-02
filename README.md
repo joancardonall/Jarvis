@@ -22,7 +22,7 @@ documents es fan amb els connectors de Claude. D031 (versió 0.4.0, desplegada e
 2026-11-30) hi afegeix l'estat actual de cada projecte, un registre
 de sessions, la procedència de les notes i una guia perquè Claude sàpiga quan fer servir Jarvis
 (instruccions MCP i una Skill a `skill/`). D033 (Garmin en directe) està desplegat des del
-2026-12-02. **D034 (app de gimnàs, branca `feat/gym-app`)** hi afegeix l'app web instal·lable
+2026-12-02. **D034 (app de gimnàs, fusionada a `main`)** hi afegeix l'app web instal·lable
 «Jarvis Gym» (`apps/gym/`, servida pel Worker a `/gym/`, amb sincronització sense cobertura),
 tokens d'OAuth limitats a l'app, tres eines d'entrenador (26 eines en total) i la importació de
 Hevy: està **implementada i verificada en local, no desplegada** (vegeu
