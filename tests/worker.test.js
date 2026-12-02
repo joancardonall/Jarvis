@@ -145,6 +145,14 @@ test('workerd runtime: health, auth and official MCP discovery over real HTTP', 
       assert.equal((await fetch(`${base}${path}`, { headers: { Origin: base } })).status, 403, path);
     }
     assert.equal((await fetch(`${base}/api/v1/gym/changes`, { headers: { Origin: 'http://127.0.0.1:9999' } })).status, 403);
+    // String.prototype.isWellFormed exists in workerd: a lone surrogate is rejected by the validation
+    // (before any database access, so the unreachable synthetic DATABASE_URL is never used).
+    const lone = await fetch(`${base}/api/v1/gym/sync`, { method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exercises: [{ id: crypto.randomUUID(), name: 'Lone \ud800', kind: 'weight_reps', muscle_group: 'chest',
+        secondary_muscles: null, rest_seconds: null, status: 'active', updated_at: '2030-01-01T10:00:00.000Z' }] }) });
+    assert.equal(lone.status, 200);
+    assert.deepEqual((await lone.json()).rejected.map(item => item.reason), ['invalid_item']);
 
     const client = new Client({ name: 'jarvis-runtime-test', version: '1.0.0' });
     try {

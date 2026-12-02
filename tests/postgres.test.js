@@ -258,6 +258,18 @@ test('real PostgreSQL: migration 006 on existing data; gym sync follows the shar
     assert.equal((await pool.query('SELECT count(*) FROM gym_workouts WHERE id = $1', [session.id])).rows[0].count, '1');
     assert.equal((await pool.query("SELECT count(*) FROM gym_sets WHERE workout_id = $1 AND status = 'active'", [session.id])).rows[0].count, '2');
 
+    // A lone UTF-16 surrogate in a set note would make PostgreSQL reject the jsonb parameter and
+    // abort the whole batch; it is refused by the validation, so only that item fails.
+    const poisoned = workout([set(bench.id, { notes: 'Half an emoji \ud83d' })], { started_at: at(22), ended_at: at(22, 11),
+      updated_at: at(22, 11) });
+    const healthy = workout([set(bench.id, { notes: 'Whole emoji \u{1F4AA}' })], { started_at: at(23), ended_at: at(23, 11),
+      updated_at: at(23, 11) });
+    const mixed = await gym.sync(ownerA, { workouts: [poisoned, healthy] });
+    assert.deepEqual([mixed.accepted.workouts, mixed.rejected], [[healthy.id], [{ type: 'workout', id: poisoned.id, reason: 'invalid_item' }]]);
+    assert.equal((await pool.query('SELECT notes FROM gym_sets WHERE workout_id = $1', [healthy.id])).rows[0].notes, 'Whole emoji \u{1F4AA}');
+    // What the validation now prevents: the same note reaching the jsonb parameter fails the statement.
+    await assert.rejects(pool.query("SELECT $1::jsonb", [JSON.stringify([{ notes: 'Half an emoji \ud83d' }])]));
+
     // The cursor never skips a row: while an older transaction is still open, rows committed by a
     // newer one are held back; once the older one commits, both appear, in order.
     const { cursor } = await allChanges(gym, ownerA);
