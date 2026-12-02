@@ -323,9 +323,14 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
   const count = async (text, values = [cutoff]) => (await client.query(text, values)).rowCount;
   const archivedProjects = "SELECT id FROM public.projects WHERE status = 'archived' AND updated_at < $1";
   const archivedCourses = "SELECT id FROM public.courses WHERE status = 'archived' AND updated_at < $1";
-  const discardedWorkouts = "SELECT id FROM public.gym_workouts WHERE status = 'discarded' AND updated_at < $1";
-  const archivedTemplate = "t.status = 'archived' AND t.updated_at < $1";
-  const archivedExercise = "e.status = 'archived' AND e.updated_at < $1";
+  // Gym rows are aged by received_at, the server's own instant of the last accepted write (the
+  // sync sets it on every version it stores, a change of status included), never by updated_at:
+  // updated_at is written by the phone, so anything holding a gym token could otherwise discard a
+  // workout with a months-old updated_at and have the next purge erase it at once, skipping the
+  // grace period of D027. Projects, courses, tasks and notes use updated_at, which only the server sets.
+  const discardedWorkouts = "SELECT id FROM public.gym_workouts WHERE status = 'discarded' AND received_at < $1";
+  const archivedTemplate = "t.status = 'archived' AND t.received_at < $1";
+  const archivedExercise = "e.status = 'archived' AND e.received_at < $1";
   await client.query('BEGIN');
   try {
     // A task or note inside an archived project (or course) that also belongs to a live course (or
