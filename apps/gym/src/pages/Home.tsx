@@ -4,8 +4,7 @@ import { Link } from 'react-router-dom'
 import { Sparkline } from '../components/charts'
 import { GearIcon } from '../components/icons'
 import { Card, Page, SectionTitle } from '../components/ui'
-import { gymStats, liftTrend } from '../calc'
-import { GYM_ASSUMED_RPE, weekStreak, weeklyLoad } from '../dashboard/activity'
+import { GYM_ASSUMED_RPE, gymStats, liftTrend, weekStreak, weeklyLoad } from '../calc'
 import { LoadChart, MonthCalendar } from '../dashboard/charts'
 import { db } from '../db/db'
 import { META_PINNED_LIFTS } from '../db/schema'
@@ -35,7 +34,7 @@ export function Home() {
             const ex = gym.exercises.get(id)
             return ex ? [liftTrend(ex, gym.workouts, gym.sets, now - 84 * 86_400_000, now)] : []
           })
-        : gymStats('12W', gym.workouts, gym.sets, gym.exercises, gym.prs, now).lifts.slice(0, 3),
+        : gymStats('12W', gym.workouts, gym.sets, gym.exercises, now).lifts.slice(0, 3),
       pinnedMode: pinned.length > 0,
     }
   }, [gym, meta])

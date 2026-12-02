@@ -1,5 +1,5 @@
 import type { Exercise, ID, Workout, WorkoutSet } from '../db/schema'
-import { setE1rm, volume } from '../calc'
+import { bestSet as sharedBestSet, volume } from '../calc'
 
 export interface ExerciseBlock {
   exercise: Exercise
@@ -34,16 +34,7 @@ export function summarize(workout: Workout, sets: WorkoutSet[], exercises: Map<I
   }
 }
 
-/** The set Strong shows as "best": highest e1RM, else heaviest, else most reps. Warm-ups excluded. */
+/** The set Strong shows as "best": highest e1RM, else heaviest, else most reps. Warm-ups excluded (shared rule). */
 export function bestSet(block: ExerciseBlock): WorkoutSet | undefined {
-  const work = block.sets.filter((s) => s.kind !== 'warmup')
-  const pool = work.length ? work : block.sets
-  return pool.reduce<WorkoutSet | undefined>((best, s) => {
-    if (!best) return s
-    const a = setE1rm(s, block.exercise.kind) ?? 0
-    const b = setE1rm(best, block.exercise.kind) ?? 0
-    if (a !== b) return a > b ? s : best
-    if ((s.weight ?? 0) !== (best.weight ?? 0)) return (s.weight ?? 0) > (best.weight ?? 0) ? s : best
-    return (s.reps ?? 0) > (best.reps ?? 0) ? s : best
-  }, undefined)
+  return sharedBestSet(block.exercise, block.sets)
 }
