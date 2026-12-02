@@ -14,6 +14,9 @@ l'estructura, no certifica desplegament.
 - **Implementat, no desplegat (D031, `feat/working-memory`):** estat actual del projecte,
   registre de sessions, procedència de les notes i guia d'ús per a Claude (`instructions`,
   descripcions «Use when…» i la Skill de `skill/`); migració 005.
+- **Implementat, no desplegat (D033, `feat/garmin-coach`):** entrenador personal amb dades de
+  Garmin en directe (`src/garmin.js`, quatre eines de lectura, 23 en total). Disseny a
+  [COACH](COACH.md).
 - **Pendent:** que els clients Claude reals provin la resta d'eines; Telegram no està
   configurat. Des de D030, calendari, correu i documents es fan amb els connectors de Claude,
   no amb integracions al backend.
@@ -32,6 +35,7 @@ flowchart TD
     Scheduled --> Services
     Services -. enviament a demanda .-> Telegram[Telegram Bot API: servei extern]
     Scheduled -. resum diari, com a màxim 1 al dia .-> Telegram
+    Services -. només lectura, en directe, res a la BD .-> Garmin[Garmin Personal API: servei extern]
     OAuth --> Repository
     Auth --> Repository
     Scheduled --> Repository
@@ -47,8 +51,9 @@ d'accés sense conèixer cap contrasenya; la identitat es delega a GitHub i Jarv
 contrasenyes. No hi ha ORM, framework HTTP, llibreria OAuth, gestió d'usuaris ni taula de
 rols: un sol compte de GitHub admès. El SDK MCP oficial implementa el protocol. El driver
 Neon consulta per HTTPS. No hi ha sessions MCP persistents, KV, Durable Objects ni estat de
-domini a memòria. Telegram és l'únic servei extern al qual Jarvis **escriu**, i només si
-hi ha secrets configurats.
+domini a memòria (l'única cosa que el Worker recorda entre peticions és el token temporal de
+Garmin). Telegram és l'únic servei extern al qual Jarvis **escriu**, i només si hi ha secrets
+configurats. Garmin (D033) només es **llegeix**, quan Claude ho demana, i el resultat no es desa.
 
 ## Responsabilitats i flux
 
@@ -57,8 +62,8 @@ hi ha secrets configurats.
   crea el repository només al primer ús (una petició rebutjada abans no obre BD), envia
   `/mcp` a `mcp.js` i la resta a `api.js`. També exporta `scheduled`, que crida el cron.
 - `src/api.js`: adaptador HTTP de les rutes `/api/v1/…` cap als serveis.
-- `src/mcp.js`: servidor i transport oficial; registre de les 19 eines sobre els mateixos serveis
-  (13 de D023–D026 i 6 de D027–D028, totes desplegades). Des de D031 envia les
+- `src/mcp.js`: servidor i transport oficial; registre de les 23 eines sobre els mateixos serveis
+  (13 de D023–D026 i 6 de D027–D028, desplegades; 4 de Garmin de D033, no desplegades). Des de D031 envia les
   `instructions` de `src/guide.js` en connectar i cada descripció comença pel seu disparador
   («Use when…»).
 - `src/guide.js` (D031): el text que diu al model quan llegir i quan desar a Jarvis. Es repeteix
@@ -74,6 +79,11 @@ hi ha secrets configurats.
   inclou els grups d'una assignatura i la seva vista conjunta (`overview`).
 - `src/summary.js`: resum diari per regles i plantilles, sense IA.
 - `src/telegram.js`: enviament a Telegram (a demanda i programat) amb el registre diari.
+- `src/garmin.js` (D033): client de només lectura de la Garmin Personal API. Bescanvia el secret
+  `GARMIN_API_KEY` per un token de 24 h que guarda **només a la memòria del Worker** (lligat a
+  la clau que l'ha obtingut; es renova si en queda menys d'una hora o després d'un 401), fa les
+  peticions `GET` a un amfitrió fix i retorna una projecció per llista blanca. `index.js`
+  l'afegeix als serveis (`services.garmin`) després de crear-los; no toca el repository.
 - `src/oauth.js`: servidor d'autorització: metadades, registre de clients, pantalla de
   consentiment, anada i tornada de GitHub i endpoint de tokens.
 - `src/tokens.js`: ajudants criptogràfics amb Web Crypto: SHA-256, HMAC-SHA-256 (signatura
@@ -99,6 +109,8 @@ hi ha secrets configurats.
 Petició → comprovacions d'entrada → autenticació → servei → repository → PostgreSQL
 → resposta pública. API i MCP criden directament els mateixos serveis de `services.js`;
 no es criden entre si. Per això les dues vies no poden discrepar en regles ni en propietari.
+Les operacions de Garmin segueixen el mateix camí però, en lloc del repository, pregunten a
+Garmin: petició → autenticació → `garmin.js` → token (memòria) → Garmin → projecció → resposta.
 El propietari, l'estat inicial, els IDs i les dates del servidor mai són imposats pel client.
 
 L'alta i l'estat d'idempotència comparteixen fila. **Idempotència** vol dir que repetir la
