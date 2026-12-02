@@ -38,7 +38,7 @@ funcionalitat d'ús real és l'**entrenador personal**):
    [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031)) i validar D027–D028 amb clients reals.
 2. **Desplegar l'app de gimnàs** ([GYM_APP](GYM_APP.md); implementada i verificada en local, no
    desplegada): còpia, migracions 006 i 007, deploy, prova a l'iPhone (mode avió inclòs),
-   Skill actualitzada i, després, importar Hevy. Segona revisió dels canvis d'autenticació: en curs.
+   Skill actualitzada (feta el 2026-12-02) i, després, importar Hevy. Segona revisió dels canvis d'autenticació: en curs.
 3. Entrenador personal (D033, [COACH](COACH.md)): la part de Garmin en directe està
    **desplegada i verificada amb Claude** el 2026-12-02 (pendent de revisar les regles);
    el gimnàs (tres eines de lectura) hi està integrat al codi però no desplegat. Abast original: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de
