@@ -140,7 +140,7 @@ test('token rotation keeps owner and settings, replaces token, and rejects the o
     assert.notEqual(client.JARVIS_BEARER_TOKEN, oldClient.JARVIS_BEARER_TOKEN);
     assert.equal(server.DEV_TOKEN_EXPIRES_AT, expiresAt);
     assert.equal(Date.parse(expiresAt), now + 7 * 86400000);
-    assert.equal(await authenticate(request(client.JARVIS_BEARER_TOKEN), server), oldServer.DEV_OWNER_ID);
+    assert.deepEqual(await authenticate(request(client.JARVIS_BEARER_TOKEN), server), { owner: oldServer.DEV_OWNER_ID, audience: 'full' });
     await assert.rejects(authenticate(request(oldClient.JARVIS_BEARER_TOKEN), server), { status: 401 });
     if (process.platform !== 'win32') {
       assert.equal((await stat(join(dir, '.dev.vars'))).mode & 0o777, 0o600);
