@@ -517,3 +517,32 @@ permetria relacionar recuperació i rendiment).
 client d'IA quan es consulten i a Telegram si s'inclouen al resum; cada bloc que les desi ha de
 revisar-ne l'exposició a [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
 
+
+## D033 — Entrenador personal: Garmin en directe amb la Personal API oficial — 2026-12-02
+
+**Estat:** **aprovada** per l'usuari el 2026-12-02 («fes opció A», «pots fer tot el que
+necessitis»). Excepció acotada a D030. Disseny i contracte a [COACH](COACH.md).
+**Context:** la primera funcionalitat d'ús real és l'entrenador personal: Claude ha de creuar la
+recuperació i les activitats de Garmin, el gimnàs ([GYM_APP](GYM_APP.md)), el calendari (connector
+de Claude) i les feines amb data desades a Jarvis. D030 diu que el que fa un connector no es
+construeix a Jarvis, i hi ha connectors de Garmin de tercers (AthleteData, Fitness AI Connector).
+**Decisió:**
+1. Jarvis llegeix Garmin amb la **Garmin Personal API** oficial (clau personal, només lectura),
+   verificada amb el compte de l'usuari i des d'un Worker de Cloudflare el 2026-12-02.
+2. **Consulta en directe (opció A):** quatre eines de només lectura pregunten a Garmin quan Claude
+   les crida. **No es desa cap dada de Garmin a Neon**, ni hi ha sincronització ni migració.
+3. La clau és un secret del Worker (`GARMIN_API_KEY`); mai a la base de dades, al repositori ni a
+   cap resposta. Caduca el 2027-12 com a màxim i la renova l'usuari.
+4. Les regles d'entrenador de Claude s'afegeixen als tres llocs de D031 (`src/guide.js`,
+   descripcions de `src/mcp.js`, `skill/`). Calendari: connector de Claude (D030, sense canvis).
+**Justificació de l'excepció a D030:** els connectors de tercers fan passar les dades de salut per
+una empresa externa, amb preu no publicat i sense explicar com accedeixen a Garmin; la via oficial
+és directa entre Garmin i el Worker de l'usuari i les condicions de Garmin la limiten a ús propi.
+**Alternatives descartades:** connector de tercers (privacitat i cost); llibreries no oficials
+(`garminconnect`, `garth`: demanen la contrasenya, prohibit per D027, i es trenquen); còpia diària
+a Neon (opció B: més codi i dades duplicades; es pot afegir després si la consulta en directe no
+n'hi ha prou); intervals.icu com a pont (un servei intermedi innecessari).
+**Conseqüències:** l'entrenador depèn que Garmin respongui (si falla, Claude ho diu i no inventa);
+les dades de salut viatgen al client d'IA quan es consulten (ja acceptat a D032); sense training
+readiness ni training status (l'API no els dona); cal renovar la clau abans que caduqui; les
+regles d'entrenador les ha redactat l'agent i queden **pendents de la revisió de l'usuari**.
