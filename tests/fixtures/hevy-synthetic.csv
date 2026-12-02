@@ -1,0 +1,17 @@
+"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"
+"Synthetic Push 💪","15 Jan 2030, 18:00","15 Jan 2030, 19:05","Invented session, with a comma
+and a second line","Bench Press (Barbell)",,"Keep elbows ""tucked""",0,"warmup",40,12,,,
+"Synthetic Push 💪","15 Jan 2030, 18:00","15 Jan 2030, 19:05","Invented session, with a comma
+and a second line","Bench Press (Barbell)",,"Keep elbows ""tucked""",1,"normal",62.5,8,,,8
+"Synthetic Push 💪","15 Jan 2030, 18:00","15 Jan 2030, 19:05","Invented session, with a comma
+and a second line","Triceps Pushdown (Cable)",,,0,"normal",25,12,,,
+"Synthetic Push 💪","15 Jan 2030, 18:00","15 Jan 2030, 19:05","Invented session, with a comma
+and a second line","Bench Press (Barbell)",,"Keep elbows ""tucked""",2,"failure",2.26796,15,,,9.5
+"Synthetic Legs","15 Jul 2030, 09:30","15 Jul 2030, 10:40","","Squat (Barbell)",,,0,"normal",100,5,,,8.5
+"Synthetic Legs","15 Jul 2030, 09:30","15 Jul 2030, 10:40","","Squat (Barbell)",,,1,"normal",100.0,5,,,
+"Synthetic Legs","15 Jul 2030, 09:30","15 Jul 2030, 10:40","","Plank",,,0,"normal",,,,60,
+"Synthetic Legs","15 Jul 2030, 09:30","15 Jul 2030, 10:40","","Running",,,0,"normal",,,1.5,600.0,
+"Synthetic Pull","31 Mar 2030, 02:30","31 Mar 2030, 03:30","","Pull Up",0,,0,"normal",,8,,,
+"Synthetic Pull","31 Mar 2030, 02:30","31 Mar 2030, 03:30","","Bent Over Row (Barbell)",0,,0,"dropset",60,10,,,
+"Synthetic Pull","31 Mar 2030, 02:30","31 Mar 2030, 03:30","","pull up",0,,1,"normal",-10,6,,,
+"Synthetic Late","27 Oct 2030, 02:15","27 Oct 2030, 02:45","","Squat (Barbell)",,,0,"normal",80,3,,,

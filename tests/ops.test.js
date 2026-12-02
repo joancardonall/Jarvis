@@ -11,8 +11,14 @@ import { createServices } from '../src/services.js';
 import { exerciseDomainStorage } from './domain-storage.js';
 import { exerciseGrantStorage } from './grant-storage.js';
 import { gymOperations } from '../src/gym-repository.js';
-import { exerciseGymStorage, pgTransaction } from './gym-storage.js';
+import { allChanges, exerciseGymStorage, pgTransaction } from './gym-storage.js';
 import { ownerA, ownerB } from './helpers.js';
+import { readFile } from 'node:fs/promises';
+import { createGymService } from '../src/gym.js';
+import { exercise, template, set, workout, at, gymNow } from './gym-storage.js';
+import { importHevy, parseHevy, planImport, syncBatches } from '../scripts/hevy-import.js';
+
+const ownerC = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
 const target = process.env.OPS_TEST_ADMIN_URL;
 if (!target || process.env.OPS_TEST_ISOLATED_CLUSTER !== 'true') {
@@ -57,6 +63,33 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     const gymStorage = gymOperations(run, pgTransaction(async () => ({ client: runtime, release() {} })));
     await exerciseGymStorage(gymStorage, ownerA, ownerB);
     assert.ok(Number((await migrator.query("SELECT count(*) FROM gym_sets WHERE status = 'discarded'")).rows[0].count) >= 1);
+
+    // Hevy import (scripts/gym-import-hevy.js) with the runtime role, exactly as the command does.
+    const hevyText = await readFile(new URL('./fixtures/hevy-synthetic.csv', import.meta.url), 'utf8');
+    const importClock = () => Date.UTC(2031, 0, 1);
+    const gymCounts = async () => (await migrator.query(`SELECT (SELECT count(*) FROM gym_exercises) AS e,
+      (SELECT count(*) FROM gym_workouts) AS w, (SELECT count(*) FROM gym_sets) AS s`)).rows[0];
+    const gymBefore = await gymCounts();
+    const hevyPreview = await importHevy({ text: hevyText, owner: ownerC, repository: gymStorage, clock: importClock });
+    assert.deepEqual([hevyPreview.summary.workouts_to_write, hevyPreview.summary.sets_to_write, hevyPreview.summary.new_exercises.length], [4, 12, 7]);
+    assert.deepEqual(await gymCounts(), gymBefore); // the preview writes nothing
+    const imported = await importHevy({ text: hevyText, owner: ownerC, repository: gymStorage, confirm: true, clock: importClock });
+    assert.deepEqual(imported.written, { accepted: { exercises: 7, workouts: 4 }, stale: { exercises: 0, workouts: 0 }, rejected: [] });
+    const reimported = await importHevy({ text: hevyText, owner: ownerC, repository: gymStorage, confirm: true, clock: importClock });
+    assert.deepEqual([reimported.summary.workouts_present, reimported.summary.workouts_to_write], [4, 0]);
+    // Even with an out-of-date existence check (a crash between bodies) nothing is duplicated.
+    const stalePlan = planImport(parseHevy(hevyText), { owner: ownerC, existingExercises: [], existingExternalIds: new Set() });
+    const replayGym = createGymService(gymStorage, importClock);
+    for (const body of syncBatches(stalePlan)) {
+      const outcome = await replayGym.sync(ownerC, body);
+      assert.deepEqual([outcome.accepted, outcome.rejected], [{ exercises: [], templates: [], workouts: [] }, []]);
+    }
+    assert.deepEqual((await migrator.query(`SELECT count(*) AS w, sum((SELECT count(*) FROM gym_sets s WHERE s.workout_id = w.id)) AS s
+      FROM gym_workouts w WHERE owner_id = $1`, [ownerC])).rows[0], { w: '4', s: '12' });
+    assert.equal((await migrator.query("SELECT weight_kg::text FROM gym_sets WHERE owner_id = $1 AND kind = 'failure'", [ownerC])).rows[0].weight_kg,
+      '2.26796');
+    assert.deepEqual((await migrator.query("SELECT started_at FROM gym_workouts WHERE owner_id = $1 AND name = 'Synthetic Late'", [ownerC]))
+      .rows[0].started_at.toISOString(), '2030-10-27T00:15:00.000Z');
     const services = createServices(repository);
     const first = await services.projects.create(ownerA, { name: 'Synthetic operations proof', idempotency_key: 'restore-key' });
     assert.equal((await services.projects.create(ownerA, { name: 'Synthetic operations proof', idempotency_key: 'restore-key' })).id, first.id);
@@ -91,7 +124,20 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
 
     // Backup covers projects, tasks and notes of every owner; operational tables are left out.
     const snapshot = await snapshotData(migrator);
-    assert.equal(snapshot.payload.format, 4);
+    assert.equal(snapshot.payload.format, 5);
+    // Gym data travels too, numeric values as exact text, without the receive marker.
+    assert.ok(snapshot.payload.gym_exercises.length >= 10 && snapshot.payload.gym_templates.length >= 1);
+    assert.ok(snapshot.payload.gym_workouts.some(item => item.status === 'discarded' && item.external_id === null));
+    assert.ok(snapshot.payload.gym_workouts.some(item => item.source === 'hevy' && item.owner_id === ownerC));
+    assert.ok(snapshot.payload.gym_sets.some(item => item.weight_kg === '2.26796' && item.rpe === '7.5'));
+    assert.ok(snapshot.payload.gym_sets.some(item => item.status === 'discarded'));
+    assert.ok(snapshot.payload.gym_templates.every(item => Array.isArray(item.exercises)));
+    assert.equal(JSON.stringify(snapshot.payload).includes('received_xid'), false);
+    // Export through the real SQL: complete, flat, numbers as numbers.
+    const exported = await createServices({ ...repository, ...gymStorage }).exportData(ownerC);
+    assert.deepEqual([exported.truncated, exported.gym_workouts.length, exported.gym_sets.length, exported.gym_exercises.length], [false, 4, 12, 7]);
+    assert.ok(exported.gym_sets.some(item => item.weight_kg === 2.26796));
+    assert.ok(exported.gym_sets.every(item => item.status === 'active' && item.workout_id));
     assert.ok(snapshot.payload.projects.some(project => project.current_state === 'Wheels ordered.' && project.current_state_updated_at));
     assert.ok(snapshot.payload.notes.some(note => note.kind === 'update'));
     assert.ok(snapshot.payload.notes.some(note => note.source_ref === 'https://example.com/synthetic' && note.source_type === 'web'));
@@ -114,6 +160,23 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     const recovered = await snapshotData(restore);
     assert.deepEqual(recovered, snapshot);
     assert.deepEqual(snapshotRows(recovered.payload), snapshotRows(snapshot.payload));
+    // Restored gym rows get a fresh receive marker from the restore transaction: a phone syncing
+    // from an empty cursor receives every item of its owner, in its latest version, with its sets.
+    const markers = (await restore.query(`SELECT count(DISTINCT received_xid) AS xids, count(DISTINCT received_seq) AS seqs,
+      count(*) AS total FROM (SELECT received_xid, received_seq FROM gym_exercises UNION ALL SELECT received_xid, received_seq FROM gym_templates
+      UNION ALL SELECT received_xid, received_seq FROM gym_workouts) AS marked`)).rows[0];
+    assert.deepEqual([markers.xids, markers.seqs], ['1', markers.total]);
+    const restoredRun = async (text, values) => (await restore.query(text, values)).rows;
+    const restoredGym = createGymService(gymOperations(restoredRun, pgTransaction(async () => ({ client: restore, release() {} }))), () => gymNow);
+    for (const owner of [ownerA, ownerB, ownerC]) {
+      const received = await allChanges(restoredGym, owner, 50);
+      const expected = table => snapshot.payload[table].filter(row => row.owner_id === owner).map(row => row.id).sort();
+      assert.deepEqual(received.items.filter(entry => entry.type === 'exercise').map(entry => entry.item.id).sort(), expected('gym_exercises'));
+      assert.deepEqual(received.items.filter(entry => entry.type === 'template').map(entry => entry.item.id).sort(), expected('gym_templates'));
+      assert.deepEqual(received.items.filter(entry => entry.type === 'workout').map(entry => entry.item.id).sort(), expected('gym_workouts'));
+      const activeSets = snapshot.payload.gym_sets.filter(row => row.owner_id === owner && row.status === 'active').length;
+      assert.equal(received.items.filter(entry => entry.type === 'workout').reduce((sum, entry) => sum + entry.item.sets.length, 0), activeSets);
+    }
     await assert.rejects(restoreData(restore, snapshot), /restore_database_not_empty/);
     assert.equal((await restore.query('SELECT count(*) FROM oauth_grants')).rows[0].count, '0');
     assert.equal((await restore.query('SELECT count(*) FROM summary_runs')).rows[0].count, '0');
@@ -175,6 +238,22 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     await migrator.query("UPDATE projects SET status = 'archived' WHERE id = $1", [doomed.id]);
     await migrator.query("UPDATE courses SET status = 'archived' WHERE id = $1", [oldCourse.id]);
     const future = new Date(Date.UTC(2032, 0, 1));
+    // Gym: written with the runtime role through the sync, purged with the migration role.
+    const gymWriter = createGymService(gymStorage, () => gymNow);
+    const unusedExercise = exercise({ name: 'Purge unused', status: 'archived' });
+    const usedExercise = exercise({ name: 'Purge used by a set', status: 'archived' });
+    const inTemplate = exercise({ name: 'Purge used by a template', status: 'archived' });
+    const liveExercise = exercise({ name: 'Purge live' });
+    const unusedTemplate = template(liveExercise.id, { status: 'archived' });
+    const usedTemplate = template(inTemplate.id, { status: 'archived' });
+    const keptSet = set(usedExercise.id);
+    const removedSet = set(liveExercise.id, { set_number: 2 });
+    const doneWorkout = workout([keptSet, removedSet], { template_id: usedTemplate.id, started_at: at(20), ended_at: at(20, 11), updated_at: at(20, 11) });
+    const onlyHere = exercise({ name: 'Purge only in discarded workout', status: 'archived' });
+    const droppedWorkout = workout([set(onlyHere.id)], { started_at: at(21), ended_at: at(21, 11), updated_at: at(21, 11), status: 'discarded' });
+    await gymWriter.sync(ownerA, { exercises: [unusedExercise, usedExercise, inTemplate, liveExercise, onlyHere],
+      templates: [unusedTemplate, usedTemplate], workouts: [doneWorkout, droppedWorkout] });
+    await gymWriter.sync(ownerA, { workouts: [{ ...doneWorkout, sets: [keptSet], updated_at: at(20, 12) }] });
 
     await assert.rejects(purgeDiscarded(migrator, { days: -1 }), /invalid_days/);
     await assert.rejects(purgeDiscarded(migrator, { days: 1.5 }), /invalid_days/);
@@ -204,11 +283,25 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       assert.equal(await exists(table, id), true, table);
     }
     assert.equal((await migrator.query('SELECT count(*) FROM course_groups WHERE course_id = $1', [oldCourse.id])).rows[0].count, '0');
+    // Gym: discarded workouts with their sets, removed sets, and archived templates/exercises
+    // nothing kept uses are gone; archived items still in use are kept and counted.
+    assert.ok(preview.erased.gym_workouts >= 1 && preview.erased.gym_sets >= 2 && preview.kept.gym_exercises >= 2);
+    assert.deepEqual(purged.kept, preview.kept);
+    for (const [table, id] of [['gym_workouts', droppedWorkout.id], ['gym_sets', droppedWorkout.sets[0].id], ['gym_sets', removedSet.id],
+      ['gym_templates', unusedTemplate.id], ['gym_exercises', unusedExercise.id], ['gym_exercises', onlyHere.id]]) {
+      assert.equal(await exists(table, id), false, `${table} ${id}`);
+    }
+    for (const [table, id] of [['gym_workouts', doneWorkout.id], ['gym_sets', keptSet.id], ['gym_templates', usedTemplate.id],
+      ['gym_exercises', usedExercise.id], ['gym_exercises', inTemplate.id], ['gym_exercises', liveExercise.id]]) {
+      assert.equal(await exists(table, id), true, `${table} ${id}`);
+    }
+    assert.equal((await migrator.query('SELECT count(*) FROM gym_workouts WHERE owner_id = $1', [ownerC])).rows[0].count, '4');
     assert.equal((await migrator.query('SELECT count(*) FROM oauth_grants')).rows[0].count, '0');
     assert.equal((await migrator.query('SELECT count(*) FROM summary_runs')).rows[0].count, '0');
     const repeat = await purgeDiscarded(migrator, { days: 30, confirm: true, now: future });
     assert.ok(Object.values(repeat.erased).every(rows => rows === 0));
     assert.deepEqual(repeat.unlinked, { tasks: 0, notes: 0 });
+    assert.deepEqual(repeat.kept, purged.kept);
     // The application keeps working after a purge.
     assert.equal((await services.overview(ownerA, { project_id: live.id })).open_tasks.length, 1);
   } finally {

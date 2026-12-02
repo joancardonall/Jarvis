@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { MUSCLES as GYM_MUSCLES, EXERCISE_KINDS as GYM_EXERCISE_KINDS, SET_KINDS as GYM_SET_KINDS } from '../src/gym.js';
 
 const checksum = value => createHash('sha256').update(value).digest('hex');
 export async function migrationDefinition() {
@@ -147,15 +148,18 @@ export async function grantRuntime(client) {
 // Logical backup: the user's data, that is projects, courses, tasks and notes. OAuth grants and
 // the summary ledger are operational state and are deliberately left out: after a restore, clients
 // log in again. Every value is validated before it is written or restored.
-// Format 4 is written; formats 2 (before courses) and 3 (before working memory) can still be
-// restored: fields and tables added later take their defaults, exactly as the migrations give
-// them to existing rows.
+// Format 5 is written (format 4 plus the gym tables); formats 2 (before courses), 3 (before
+// working memory) and 4 (before gym) can still be restored: fields and tables added later take
+// their defaults, exactly as the migrations give them to existing rows (no gym rows).
 const id = z.string().uuid();
 const instant = z.iso.datetime();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
 const key = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).nullable();
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const priority = z.enum(['low', 'normal', 'high']);
+const muscle = z.enum(GYM_MUSCLES);
+const gymName = z.string().min(1).max(100);
+const numericText = z.string().regex(/^-?\d{1,4}(\.\d{1,20})?$/);
 // Order matters for restoring: a table comes after the tables it references.
 const TABLES = {
   projects: z.object({ id, owner_id: id, name: z.string().min(1).max(200), description: z.string().max(2000),
@@ -179,11 +183,40 @@ const TABLES = {
     course_id: id.nullable().default(null),
     source_type: z.enum(['conversation', 'gmail', 'calendar', 'drive', 'notion', 'web', 'other']).default('conversation'),
     source_ref: z.string().max(500).default(''), source_date: day.default(null) }).strict(),
+  // Gym (006, format 5). The receive marker (received_xid, received_seq) is NOT in the file: it
+  // is the position of a row in GET /gym/changes of THIS database. On restore the column defaults
+  // give every row a new marker inside the restore transaction, so a phone that syncs from an
+  // empty cursor receives everything. received_at (when the server stored it) is kept as it was.
+  // numeric columns (weight_kg, rpe) travel as text so no decimal is ever rounded.
+  gym_exercises: z.object({ id, owner_id: id, name: gymName, kind: z.enum(GYM_EXERCISE_KINDS), muscle_group: muscle,
+    secondary_muscles: z.array(muscle).max(GYM_MUSCLES.length).nullable(), rest_seconds: z.number().int().min(0).max(3600).nullable(),
+    status: z.enum(['active', 'archived']), updated_at: instant, received_at: instant }).strict(),
+  gym_templates: z.object({ id, owner_id: id, name: gymName, folder: z.string().max(100).nullable(),
+    exercises: z.array(z.object({ exercise_id: id, sets: z.number().int().min(1).max(20),
+      rest_seconds: z.number().int().min(0).max(3600).nullable() }).strict()).max(50),
+    status: z.enum(['active', 'archived']), updated_at: instant, received_at: instant }).strict(),
+  gym_workouts: z.object({ id, owner_id: id, name: gymName, started_at: instant, ended_at: instant.nullable(),
+    template_id: id.nullable(), notes: z.string().max(2000).nullable(), source: z.enum(['app', 'hevy']),
+    external_id: z.string().min(1).max(200).nullable(), status: z.enum(['done', 'discarded']), updated_at: instant,
+    received_at: instant }).strict(),
+  gym_sets: z.object({ id, owner_id: id, workout_id: id, exercise_id: id, exercise_order: z.number().int().min(0).max(999),
+    set_number: z.number().int().min(0).max(999), kind: z.enum(GYM_SET_KINDS), weight_kg: numericText.nullable(),
+    reps: z.number().int().min(0).max(1000).nullable(), seconds: z.number().int().min(0).max(86400).nullable(),
+    rpe: numericText.nullable(), notes: z.string().max(1000).nullable(), completed_at: instant.nullable(),
+    status: z.enum(['active', 'discarded']), received_at: instant }).strict(),
 };
-const payloadSchema = z.object({ format: z.union([z.literal(2), z.literal(3), z.literal(4)]), migrations: z.record(z.string(), z.string()),
+// jsonb columns are sent to PostgreSQL as JSON text (pg would turn a JavaScript array into a
+// PostgreSQL array literal instead).
+const JSON_COLUMNS = { gym_templates: ['exercises'] };
+const payloadSchema = z.object({ format: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  migrations: z.record(z.string(), z.string()),
   projects: z.array(TABLES.projects).max(10000), courses: z.array(TABLES.courses).max(1000).default([]),
   course_groups: z.array(TABLES.course_groups).max(10000).default([]),
-  tasks: z.array(TABLES.tasks).max(50000), notes: z.array(TABLES.notes).max(50000) }).strict();
+  tasks: z.array(TABLES.tasks).max(50000), notes: z.array(TABLES.notes).max(50000),
+  gym_exercises: z.array(TABLES.gym_exercises).max(10000).default([]),
+  gym_templates: z.array(TABLES.gym_templates).max(10000).default([]),
+  gym_workouts: z.array(TABLES.gym_workouts).max(100000).default([]),
+  gym_sets: z.array(TABLES.gym_sets).max(1000000).default([]) }).strict();
 
 export async function migrationHashes() {
   const later = await laterMigrations();
@@ -231,7 +264,7 @@ export async function snapshotData(client) {
     if (JSON.stringify(Object.fromEntries(ledger.rows.map(row => [row.version, row.sha256]))) !== JSON.stringify(migrations)) {
       throw new Error('migration_mismatch');
     }
-    const payload = { format: 4, migrations };
+    const payload = { format: 5, migrations };
     for (const [table, schema] of Object.entries(TABLES)) {
       // Explicit column list in the schema's order, so the file does not depend on column order in the database.
       payload[table] = (await client.query(`SELECT ${Object.keys(schema.shape).join(', ')} FROM public.${table} ORDER BY id`)).rows.map(plain);
@@ -255,7 +288,10 @@ export async function restoreData(client, snapshot) {
     for (const [table, schema] of Object.entries(TABLES)) {
       const columns = Object.keys(schema.shape);
       const insert = `INSERT INTO public.${table} (${columns.join(', ')}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')})`;
-      for (const row of payload[table]) await client.query(insert, columns.map(column => row[column]));
+      const json = JSON_COLUMNS[table] ?? [];
+      for (const row of payload[table]) {
+        await client.query(insert, columns.map(column => (json.includes(column) ? JSON.stringify(row[column]) : row[column])));
+      }
     }
     await client.query('COMMIT');
   } catch (error) { await client.query('ROLLBACK'); throw error; }
@@ -264,7 +300,8 @@ export async function restoreData(client, snapshot) {
 // --- Data policy operations (D027). Run by the developer with the migration role, never by the Worker. ---
 
 // Permanently erases what the user already discarded (forgotten notes, cancelled tasks, archived
-// projects and courses with everything inside them) once it is older than `days`, plus expired
+// projects and courses with everything inside them; discarded gym workouts and sets, and archived
+// gym templates and exercises nothing kept uses) once it is older than `days`, plus expired
 // operational rows. With confirm = false everything runs and is rolled back: an exact preview.
 // Command-line arguments of the purge: `--days N` and `--confirm`, nothing else. Erasing needs an
 // explicit period, so a typo (`--day 90`, `--days=90`, an empty value) can never erase with a default.
@@ -286,6 +323,9 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
   const count = async (text, values = [cutoff]) => (await client.query(text, values)).rowCount;
   const archivedProjects = "SELECT id FROM public.projects WHERE status = 'archived' AND updated_at < $1";
   const archivedCourses = "SELECT id FROM public.courses WHERE status = 'archived' AND updated_at < $1";
+  const discardedWorkouts = "SELECT id FROM public.gym_workouts WHERE status = 'discarded' AND updated_at < $1";
+  const archivedTemplate = "t.status = 'archived' AND t.updated_at < $1";
+  const archivedExercise = "e.status = 'archived' AND e.updated_at < $1";
   await client.query('BEGIN');
   try {
     // A task or note inside an archived project (or course) that also belongs to a live course (or
@@ -310,9 +350,27 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
       oauth_grants: await count(`DELETE FROM public.oauth_grants WHERE revoked_at < $1 OR refresh_expires_at < $1
         OR (code_used_at IS NULL AND code_expires_at < $1)`),
       summary_runs: await count("DELETE FROM public.summary_runs WHERE summary_date < ($1::timestamptz AT TIME ZONE 'Europe/Madrid')::date"),
+      // Gym (006). Sets first: those of discarded workouts and those removed from a workout (a
+      // removed set is marked discarded and its received_at is the moment it was removed).
+      gym_sets: await count(`DELETE FROM public.gym_sets WHERE workout_id IN (${discardedWorkouts})
+        OR (status = 'discarded' AND received_at < $1)`),
+      gym_workouts: await count(`DELETE FROM public.gym_workouts WHERE id IN (${discardedWorkouts})`),
+      // An archived template or exercise is erased only when nothing kept still points to it: a
+      // workout (templates) or a set or a template (exercises). Unlinking is not possible here
+      // (a set always needs its exercise), so those are kept and counted in `kept`.
+      gym_templates: await count(`DELETE FROM public.gym_templates t WHERE ${archivedTemplate}
+        AND NOT EXISTS (SELECT 1 FROM public.gym_workouts w WHERE w.template_id = t.id)`),
+      gym_exercises: await count(`DELETE FROM public.gym_exercises e WHERE ${archivedExercise}
+        AND NOT EXISTS (SELECT 1 FROM public.gym_sets s WHERE s.exercise_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM public.gym_templates t, jsonb_array_elements(t.exercises) AS item
+          WHERE t.owner_id = e.owner_id AND item->>'exercise_id' = e.id::text)`),
+    };
+    const kept = {
+      gym_templates: await count(`SELECT 1 FROM public.gym_templates t WHERE ${archivedTemplate}`),
+      gym_exercises: await count(`SELECT 1 FROM public.gym_exercises e WHERE ${archivedExercise}`),
     };
     await client.query(confirm ? 'COMMIT' : 'ROLLBACK');
-    return { erased, unlinked, confirmed: confirm, cutoff };
+    return { erased, unlinked, kept, confirmed: confirm, cutoff };
   } catch (error) { await client.query('ROLLBACK'); throw error; }
 }
 

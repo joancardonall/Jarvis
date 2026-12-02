@@ -19,6 +19,18 @@ export function databaseUrl(value, database, { local = false } = {}) {
   return url.toString();
 }
 
+// The three connections of `.env.database`, checked together: same Neon host, the expected role
+// for each one and the expected database. Shared by `scripts/db.js` and the Hevy import.
+export function databaseTargets(config) {
+  const sourceUrl = databaseUrl(config.MIGRATION_DATABASE_URL, 'jarvis_dev');
+  const runtimeUrl = databaseUrl(config.RUNTIME_DATABASE_URL, 'jarvis_dev');
+  const restoreUrl = databaseUrl(config.RESTORE_DATABASE_URL, 'jarvis_restore');
+  if (new Set([sourceUrl, runtimeUrl, restoreUrl].map(value => new URL(value).hostname)).size !== 1 ||
+      new URL(sourceUrl).username !== 'jarvis_migrator' || new URL(runtimeUrl).username !== 'jarvis_runtime' ||
+      new URL(restoreUrl).username !== 'jarvis_migrator') throw new Error('invalid_role_or_target');
+  return { sourceUrl, runtimeUrl, restoreUrl };
+}
+
 export async function mustNotExist(path) {
   try { await access(path); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   throw new Error('output_already_exists');
