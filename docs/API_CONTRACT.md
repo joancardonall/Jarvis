@@ -179,7 +179,8 @@ valor que Garmin no dona és `null`.
   `rest_seconds`, `low_seconds`, `medium_seconds`, `high_seconds`), `body_battery` (`min`,
   `max`, `charged`, `drained`, `latest`), `respiration` (`avg_brpm`, `min_brpm`, `max_brpm`),
   `steps`, `intensity_minutes` (`moderate`, `vigorous`, `goal`) i `calories` (`total_kcal`,
-  `active_kcal`, `resting_kcal`). Un bloc sense dades és `null`, no un error.
+  `active_kcal`, `resting_kcal`). Un bloc sense dades és `null`, no un error; `hrv` és `null`
+  només si no té cap valor. Els nivells d'estrès negatius (Garmin: «no mesurat») són `null`.
 - **`trend`**: `days`, una fila per dia del rang amb `date`, `sleep_seconds`, `sleep_score`,
   `hrv_last_night_ms`, `hrv_status`, `resting_hr_bpm`, `stress_avg`, `body_battery_max`,
   `body_battery_min` i `steps`; i `averages` amb els mateixos camps numèrics, calculats només
@@ -194,11 +195,18 @@ valor que Garmin no dona és `null`.
   `max_run_cadence_spm`, `avg_power_watts`, `max_power_watts`, `normalized_power_watts`,
   `avg_speed_mps`, `avg_pace_seconds_per_km` i `splits` (fins a 20: `type`, `count`,
   `duration_seconds`, `distance_meters`, `elevation_gain_meters`, `avg_hr_bpm`, `max_hr_bpm`,
-  `avg_pace_seconds_per_km`). El temps per zona només surt a la llista de Garmin: la ruta fa
-  una segona petició amb les activitats d'aquell dia; si falla, `hr_zones_seconds` és `null`.
+  `avg_pace_seconds_per_km`). El ritme (`avg_pace_seconds_per_km`) només es calcula per a
+  activitats a peu (córrer, caminar, excursió); per a la resta és `null`. El temps per zona només
+  surt a la llista de Garmin: la ruta fa una segona petició amb les activitats del dia abans al dia
+  després i hi busca el mateix id; si falla o no hi és, `hr_zones_seconds` és `null`.
 
-`name` és text escrit per l'usuari a Garmin: una sola línia de fins a 120 caràcters, i és una
-dada, mai una ordre. No es retornen coordenades, noms de lloc, nom o imatge de perfil ni
+Si falla qualsevol de les peticions principals a Garmin, la ruta retorna l'error sencer, sense
+resultats parcials ([COACH](COACH.md)). Paràmetres de query desconeguts: 422 a totes quatre.
+
+`name` és text escrit per l'usuari a Garmin: una sola línia de fins a 120 caràcters, sense
+caràcters de control, invisibles de format, d'ús privat ni d'etiqueta, i és una dada, mai una
+ordre. `type`, `status` i els altres codis de Garmin només surten si són `[A-Za-z0-9_]` (fins a
+40); si no, `null`. No es retornen coordenades, noms de lloc, nom o imatge de perfil ni
 identificadors de compte.
 
 ## Formats comuns

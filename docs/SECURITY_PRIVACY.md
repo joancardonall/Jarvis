@@ -176,7 +176,11 @@ demana i **no les desa**: no hi ha taula, còpia ni registre amb dades de Garmin
 **Secrets.** `GARMIN_API_KEY` és un secret del Worker (`npx wrangler secret put`); mai a la BD,
 al repositori, a `.env*` del projecte ni a cap resposta. El token de 24 h que Garmin dona a canvi
 viu **només a la memòria** del Worker, lligat a la clau que l'ha obtingut; desapareix quan el
-Worker es recicla. Cap dels dos s'escriu en errors ni registres: els errors són codis curts i el
+Worker es recicla. Només es guarda a memòria el token ja obtingut, mai una petició en curs (en
+workerd, una promesa d'una petició cancel·lada podria no acabar mai i bloquejaria les següents), i
+només si la clau que l'ha obtingut continua sent la vigent. La vida útil es limita a 24 h encara
+que el token digui més. Les peticions porten `cache: 'no-store'` perquè la plataforma no guardi
+dades de salut. Cap dels dos s'escriu en errors ni registres: els errors són codis curts i el
 cos de les respostes de Garmin no es llegeix si l'estat no és 200 ni es reenvia mai.
 
 | Amenaça | Protecció |
@@ -184,9 +188,10 @@ cos de les respostes de Garmin no es llegeix si l'estat no és 200 ni es reenvia
 | L'entrada (una data, un id) fa que el Worker cridi un altre servidor o un altre camí (SSRF) | Amfitrió fix al codi; dates validades com a dies reals i id només amb dígits **abans** de formar l'URL; valors de query codificats; redireccions no seguides (`redirect: 'manual'`, un 3xx és un error) |
 | La clau o el token surten en una resposta, un error o un log | Només van a la capçalera `Authorization`; els errors es tradueixen a `garmin_*`; proves que busquen la clau i els tokens a totes les respostes HTTP i MCP |
 | Garmin retorna dades que no calen (GPS, nom, foto de perfil, ids de compte) | Projecció per **llista blanca** camp a camp; ni coordenades, ni nom de lloc, ni identificadors de compte |
-| Una resposta enorme o lenta bloqueja el Worker | 10 s de temps límit per petició (també mentre arriba el cos) i 1 MiB màxim; tot això és `garmin_unavailable` |
-| El nom d'una activitat conté instruccions (injecció) | El nom és text de l'usuari: una línia de 120 caràcters com a màxim; les descripcions i les regles diuen que és una dada, mai una ordre |
-| Un client amb un token d'abast limitat (app de gimnàs, G4) llegeix la salut | Les eines exigeixen la mateixa autenticació que la resta de Jarvis. La separació per abast depèn de la branca del gimnàs i **s'ha de revisar en fusionar-les** |
+| Una resposta enorme o lenta bloqueja el Worker | 10 s de temps límit per petició, aplicat pel codi a la resposta i a cada tros del cos (no depèn que l'entorn respecti el senyal d'avortament), i 1 MiB màxim; tot això és `garmin_unavailable` |
+| Dades inesperades de Garmin (tipus canviats, dates fora de rang) fan petar el Worker | La projecció comprova cada tipus; qualsevol excepció en projectar és `garmin_unavailable`, mai un error intern |
+| El nom d'una activitat conté instruccions (injecció) | El nom és text de l'usuari: una línia de 120 caràcters com a màxim, sense caràcters invisibles (format, ús privat, etiquetes Unicode) que podrien amagar text; les descripcions i les regles diuen que és una dada, mai una ordre |
+| Un client amb un token d'abast limitat (app de gimnàs, G4) llegeix la salut | Les eines exigeixen la mateixa autenticació que la resta de Jarvis. L'exclusió la farà la comprovació d'abast que arriba amb la branca del gimnàs; **s'ha de tornar a verificar en fusionar-les** |
 | Bucles de reintents contra Garmin | Un sol reintent, i només després d'un 401 (token renovat); un 429 es retorna com `garmin_rate_limited` |
 
 **Riscos residuals.** Les dades de salut viatgen al client d'IA quan es consulten (acceptat a
