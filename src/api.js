@@ -1,4 +1,5 @@
 import { AppError } from './errors.js';
+import { SYNC_MAX_BYTES } from './gym.js';
 
 // HTTP adapter for the domain services: the same operations the MCP tools expose.
 // Returns a [body, status] pair, or throws 404 when no route matches.
@@ -22,7 +23,7 @@ function filters(url, { numbers = ['limit'], booleans = [] } = {}) {
 }
 
 export async function handleApi(request, url, { services, owner, readJson, sendSummary }) {
-  const { projects, tasks, notes, summary, courses } = services;
+  const { projects, tasks, notes, summary, courses, gym } = services;
   const [, collection, id, action, ...rest] = url.pathname.slice('/api/v1'.length).split('/');
   if (!url.pathname.startsWith('/api/v1/') || rest.length) throw new AppError(404, 'route_not_found');
   // "daily-summary/send" is an action on a collection without ids; everything else is "<collection>/<id>[/<action>]".
@@ -56,6 +57,12 @@ export async function handleApi(request, url, { services, owner, readJson, sendS
     case 'GET export': return [await services.exportData(owner)];
     case 'GET daily-summary': return [await summary.daily(owner, filters(url))];
     case 'POST daily-summary/send': return [await sendSummary(owner)];
+    // Gym app (the only routes a 'gym' token may call, see index.js). Only the sync route accepts
+    // a body larger than 16 KiB.
+    case 'POST gym/:id': if (id === 'sync') return [await gym.sync(owner, await readJson(request, SYNC_MAX_BYTES))];
+      throw new AppError(404, 'route_not_found');
+    case 'GET gym/:id': if (id === 'changes') return [await gym.changes(owner, filters(url))];
+      throw new AppError(404, 'route_not_found');
     default: throw new AppError(404, 'route_not_found');
   }
 }

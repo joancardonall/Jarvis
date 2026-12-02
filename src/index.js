@@ -11,8 +11,11 @@ const json = (body, status = 200) => Response.json(body, {
   status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
 });
 
+// Default body limit for every route. Only the gym sync route asks for more (see api.js).
+const MAX_BODY_BYTES = 16384;
+
 // Reads the body with a hard size limit and the expected media type.
-async function readBody(request, mediaType) {
+async function readBody(request, mediaType, maxBytes = MAX_BODY_BYTES) {
   if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mediaType) {
     throw new AppError(415, 'unsupported_media_type');
   }
@@ -24,7 +27,7 @@ async function readBody(request, mediaType) {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 16384) {
+      if (size > maxBytes) {
         await reader.cancel();
         throw new AppError(413, 'request_too_large');
       }
@@ -37,8 +40,8 @@ async function readBody(request, mediaType) {
   return new TextDecoder().decode(bytes);
 }
 
-async function readJson(request) {
-  const text = await readBody(request, 'application/json');
+async function readJson(request, maxBytes = MAX_BODY_BYTES) {
+  const text = await readBody(request, 'application/json', maxBytes);
   try { return JSON.parse(text); }
   catch { throw new AppError(400, 'invalid_json'); }
 }
