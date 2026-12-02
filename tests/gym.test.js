@@ -222,28 +222,30 @@ async function register(app, redirect, headers = {}) {
 }
 
 // Registration, consent, GitHub (simulated), callback and code exchange for one redirect.
-async function connect(app, redirect, extra = {}) {
+// `browser` adds the Fetch Metadata headers a real browser sends on each step ({ consent, approve, callback }).
+async function connect(app, redirect, extra = {}, browser = {}) {
   const { client_id: clientId } = await (await register(app, redirect)).json();
   const verifier = 'v'.repeat(43) + crypto.randomUUID().replaceAll('-', '');
   const challenge = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))).toString('base64url');
   const consent = await app.send('/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId,
-    redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'synthetic-state', ...extra }));
+    redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'synthetic-state', ...extra }),
+  { headers: browser.consent ?? {} });
   assert.equal(consent.status, 200);
   const html = await consent.text();
   const approved = await app.send('/oauth/authorize', { ...form({ request: /name="request" value="([^"]+)"/.exec(html)[1],
     confirmed: 'yes' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin,
-    Cookie: cookieOf(consent, '__Host-jarvis_csrf') } });
+    Cookie: cookieOf(consent, '__Host-jarvis_csrf'), ...browser.approve } });
   assert.equal(approved.status, 303);
   const state = new URL(approved.headers.get('Location')).searchParams.get('state');
   const callback = await app.send(`/oauth/callback?code=github-code&state=${state}`,
-    { headers: { Cookie: cookieOf(approved, '__Host-jarvis_login') } });
+    { headers: { Cookie: cookieOf(approved, '__Host-jarvis_login'), ...browser.callback } });
   assert.equal(callback.status, 302);
   const location = new URL(callback.headers.get('Location'));
   assert.equal(location.origin + location.pathname, redirect);
   const tokens = await (await app.send('/oauth/token', form({ grant_type: 'authorization_code',
     code: location.searchParams.get('code'), client_id: clientId, redirect_uri: redirect, code_verifier: verifier, ...extra }))).json();
   assert.ok(tokens.access_token, JSON.stringify(tokens));
-  return { clientId, html, tokens };
+  return { clientId, html, tokens, consent };
 }
 
 const bearer = (credential, headers = {}) => ({ headers: { Authorization: `Bearer ${credential}`, ...headers } });
@@ -377,6 +379,68 @@ test('G4: the same-origin Origin header is accepted only on the gym API, token a
     assert.equal(response.status, 403, `${init.method ?? 'GET'} ${path} ${init.headers?.Origin}`);
     assert.deepEqual(await response.json(), { error: 'origin_forbidden' });
   }
+});
+
+// Fetch Metadata headers as browsers send them (they cannot be set by page scripts).
+const navigate = site => ({ 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': site, 'Sec-Fetch-User': '?1' });
+const scripted = { 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Site': 'same-origin' };
+
+test('consent flow: only real top-level browser navigations, never a same-origin script (Fetch Metadata)', async () => {
+  const app = await oauthServer();
+  // Real clients navigate: the gym app from its own page (same-origin), Claude from claude.ai
+  // (cross-site), Claude Code through the system browser (no initiator: "none"). GitHub's return is cross-site.
+  const gym = await connect(app, gymCallback, {}, { consent: navigate('same-origin'), approve: navigate('same-origin'),
+    callback: navigate('cross-site') });
+  assert.equal(gym.consent.headers.get('Cross-Origin-Opener-Policy'), 'noopener-allow-popups');
+  const claude = await connect(app, claudeCallback, {}, { consent: navigate('cross-site'), approve: navigate('same-origin'),
+    callback: navigate('cross-site') });
+  assert.equal(claude.consent.headers.get('Cross-Origin-Opener-Policy'), null); // Claude may rely on its popup's opener
+  await connect(app, 'http://127.0.0.1:3118/callback', {}, { consent: navigate('none'), approve: navigate('same-origin'),
+    callback: navigate('cross-site') });
+  assert.deepEqual(app.repository.grants.map(grant => grant.audience), ['gym', 'full', 'full']);
+
+  const { client_id: clientId } = await (await register(app, gymCallback)).json();
+  const authorizePath = '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId,
+    redirect_uri: gymCallback, code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' });
+  const refused = async response => {
+    assert.equal(response.status, 403);
+    assert.match(response.headers.get('Content-Type'), /^text\/html/);
+    assert.match(await response.text(), /només es pot obrir directament al navegador/);
+    assert.deepEqual(response.headers.getSetCookie(), []); // no CSRF or login cookie handed out
+  };
+  // 1. A script cannot read the consent page (and its sealed request) with fetch, nor load it as a subresource.
+  for (const headers of [scripted, { ...scripted, 'Sec-Fetch-Site': 'cross-site' }, { ...scripted, 'Sec-Fetch-Mode': 'no-cors' },
+    { ...navigate('same-origin'), 'Sec-Fetch-Dest': 'iframe' }, { ...navigate('same-origin'), 'Sec-Fetch-Mode': 'same-origin' },
+    { 'Sec-Fetch-Dest': 'empty' }, { 'Sec-Fetch-Mode': 'cors' }]) {
+    await refused(await app.send(authorizePath, { headers }));
+  }
+  // 2. Even holding a valid sealed request and the CSRF cookie, a fetch() POST is refused.
+  const consent = await app.send(authorizePath, { headers: navigate('same-origin') });
+  assert.equal(consent.status, 200);
+  const sealed = /name="request" value="([^"]+)"/.exec(await consent.text())[1];
+  const submit = headers => app.send('/oauth/authorize', { ...form({ request: sealed, confirmed: 'yes' }),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin, Cookie: cookieOf(consent, '__Host-jarvis_csrf'),
+      ...headers } });
+  for (const headers of [scripted, { ...scripted, 'Sec-Fetch-Mode': 'same-origin' }, navigate('same-site'),
+    navigate('cross-site'), { ...navigate('same-origin'), 'Sec-Fetch-Dest': 'iframe' }]) {
+    await refused(await submit(headers));
+  }
+  // The same submission as a real form navigation goes on to GitHub.
+  const approved = await submit(navigate('same-origin'));
+  assert.equal(approved.status, 303);
+  // 3. The GitHub return cannot be replayed by a script either; the refusal consumes nothing.
+  const state = new URL(approved.headers.get('Location')).searchParams.get('state');
+  const back = headers => app.send(`/oauth/callback?code=github-code&state=${state}`,
+    { headers: { Cookie: cookieOf(approved, '__Host-jarvis_login'), ...headers } });
+  await refused(await back(scripted));
+  await refused(await back({ ...navigate('cross-site'), 'Sec-Fetch-Dest': 'iframe' }));
+  assert.equal(app.repository.grants.length, 3); // no grant from any refused request
+  assert.equal((await back(navigate('cross-site'))).status, 302);
+  assert.equal(app.repository.grants.length, 4);
+  // 4. Without any Sec-Fetch-* header (non-browser clients, older browsers) the flow is unchanged:
+  // the existing tests run header-less, and so does this complete connection.
+  await connect(app, gymCallback);
+  assert.equal(app.repository.grants.length, 5);
 });
 
 test('a path under /gym/ that reaches the Worker is a plain 404: the app files are static assets', async () => {
