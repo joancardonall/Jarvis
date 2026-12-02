@@ -46,6 +46,14 @@ test('workerd runtime: health, auth and official MCP discovery over real HTTP', 
     const forged = await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer jvs_at_${'A'.repeat(43)}.${'B'.repeat(43)}` } });
     assert.equal(forged.status, 401);
     assert.equal((await fetch(`${base}/mcp`, { headers: { Origin: 'https://evil.example' } })).status, 403);
+    // Gym app (G4): its own origin may register its exact callback and reach the gym API (which
+    // then asks for a token); the same origin stays refused elsewhere.
+    const gymRegistration = await fetch(`${base}/oauth/register`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify({ client_name: 'Runtime gym test', redirect_uris: [`${base}/gym/callback`] }) });
+    assert.equal(gymRegistration.status, 201);
+    assert.equal((await fetch(`${base}/api/v1/gym/changes`, { headers: { Origin: base } })).status, 401);
+    assert.equal((await fetch(`${base}/api/v1/projects`, { headers: { Origin: base } })).status, 403);
     const client = new Client({ name: 'jarvis-runtime-test', version: '1.0.0' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {

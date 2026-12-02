@@ -7,6 +7,9 @@ import { domainOperations } from '../src/domain-repository.js';
 import { exerciseDomainStorage } from './domain-storage.js';
 import { setup, ownerA, ownerB } from './helpers.js';
 import { exerciseGrantStorage } from './grant-storage.js';
+import { gymOperations, UPSERT_GYM_EXERCISE } from '../src/gym-repository.js';
+import { createGymService } from '../src/gym.js';
+import { allChanges, at, exercise, exerciseGymStorage, gymNow, pgTransaction, set, workout } from './gym-storage.js';
 
 // Never infer a test target from DATABASE_URL. Require an explicitly dedicated loopback DB.
 const target = process.env.TEST_DATABASE_URL;
@@ -90,6 +93,8 @@ test('real PostgreSQL: OAuth grant migration, single-use codes, rotation and con
   const pool = new Pool({ connectionString: target, options: `-c search_path=${schema}`, max: 12 });
   try {
     await pool.query(await readFile(new URL('../migrations/002_oauth_grants.sql', import.meta.url), 'utf8'));
+    // 006 adds the audience column the token flow now writes (the gym tables are independent).
+    await pool.query(await readFile(new URL('../migrations/006_gym.sql', import.meta.url), 'utf8'));
     const storage = grantOperations(async (text, values) => (await pool.query(text, values)).rows);
     await exerciseGrantStorage(storage, ownerA);
     // Ten simultaneous exchanges of the same code: the database lets exactly one win.
@@ -103,6 +108,7 @@ test('real PostgreSQL: OAuth grant migration, single-use codes, rotation and con
     assert.equal(results.filter(Boolean).length, 1);
     await assert.rejects(pool.query("UPDATE oauth_grants SET access_hash = 'not-a-hash'"), { code: '23514' });
     await assert.rejects(pool.query('UPDATE oauth_grants SET owner_id = NULL'), { code: '23502' });
+    await assert.rejects(pool.query("UPDATE oauth_grants SET audience = 'admin'"), { code: '23514' });
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);
@@ -182,6 +188,92 @@ test('real PostgreSQL: migration 003 keeps existing projects; tasks, notes and s
     // Ten simultaneous claims of the same day: exactly one may send.
     const claims = await Promise.all(Array.from({ length: 10 }, () => storage.claimSummary(ownerA, '2031-05-05', new Date())));
     assert.equal(claims.filter(Boolean).length, 1);
+  } finally {
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  }
+});
+
+test('real PostgreSQL: migration 006 on existing data; gym sync follows the shared scenario; constraints, concurrency and cursor', async () => {
+  const admin = new Pool({ connectionString: target });
+  const schema = 'jarvis_test_' + crypto.randomUUID().replaceAll('-', '');
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new Pool({ connectionString: target, options: `-c search_path=${schema}`, max: 12 });
+  const run = async (text, values) => (await pool.query(text, values)).rows;
+  const sql = name => readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
+  const acquire = async () => { const client = await pool.connect(); return { client, release: () => client.release() }; };
+  try {
+    for (const name of ['001_projects.sql', '002_oauth_grants.sql', '003_tasks_notes_summary.sql', '004_courses.sql',
+      '005_working_memory.sql']) await pool.query(await sql(name));
+    // A connection that existed before 006 keeps working and becomes 'full'.
+    const legacy = crypto.randomUUID();
+    await pool.query(`INSERT INTO oauth_grants (id, owner_id, client_hash, redirect_uri, code_hash, code_challenge, code_expires_at)
+      VALUES ($1, $2, $3, 'https://claude.ai/api/mcp/auth_callback', $4, $5, now())`, [legacy, ownerA, 'c'.repeat(64), 'd'.repeat(64), 'k'.repeat(43)]);
+    await pool.query(await sql('006_gym.sql'));
+    assert.equal((await pool.query('SELECT audience FROM oauth_grants WHERE id = $1', [legacy])).rows[0].audience, 'full');
+
+    const storage = gymOperations(run, pgTransaction(acquire));
+    const { bench, w1, push } = await exerciseGymStorage(storage, ownerA, ownerB);
+    const gym = createGymService(storage, () => gymNow);
+
+    // The database itself refuses what the validation refuses, whatever the application does.
+    const stored = (await pool.query('SELECT * FROM gym_sets WHERE workout_id = $1 LIMIT 1', [w1.id])).rows[0];
+    for (const [query, code] of [
+      ["UPDATE gym_exercises SET kind = 'cardio'", '23514'], ["UPDATE gym_exercises SET muscle_group = 'neck'", '23514'],
+      ["UPDATE gym_exercises SET secondary_muscles = ARRAY['wings']", '23514'],
+      ["UPDATE gym_exercises SET secondary_muscles = ARRAY[NULL]::text[]", '23514'],
+      ["UPDATE gym_exercises SET rest_seconds = 3601", '23514'], ["UPDATE gym_exercises SET name = '  '", '23514'],
+      ["UPDATE gym_exercises SET name = repeat('x', 101)", '22001'], ["UPDATE gym_exercises SET status = 'deleted'", '23514'],
+      ["UPDATE gym_templates SET exercises = '{}'", '23514'], ["UPDATE gym_templates SET status = 'deleted'", '23514'],
+      ["UPDATE gym_workouts SET source = 'strong'", '23514'], ["UPDATE gym_workouts SET status = 'active'", '23514'],
+      ["UPDATE gym_workouts SET ended_at = started_at - interval '1 minute'", '23514'],
+      ["UPDATE gym_workouts SET external_id = ' '", '23514'], ["UPDATE gym_workouts SET notes = repeat('x', 2001)", '22001'],
+      ["UPDATE gym_sets SET kind = 'dropset'", '23514'], ["UPDATE gym_sets SET rpe = 7.3", '23514'],
+      ["UPDATE gym_sets SET rpe = 10.5", '23514'], ["UPDATE gym_sets SET weight_kg = 1000.5", '23514'],
+      ["UPDATE gym_sets SET reps = -1", '23514'], ["UPDATE gym_sets SET seconds = 86401", '23514'],
+      ["UPDATE gym_sets SET exercise_order = 1000", '23514'], ["UPDATE gym_sets SET status = 'deleted'", '23514'],
+      ['UPDATE gym_sets SET owner_id = NULL', '23502'],
+    ]) await assert.rejects(pool.query(query), { code }, query);
+    // Composite foreign keys: a set, workout or template can never point to another owner's rows.
+    const strangerBench = (await pool.query('SELECT id FROM gym_exercises WHERE owner_id = $1 LIMIT 1', [ownerB])).rows[0].id;
+    await assert.rejects(pool.query(`INSERT INTO gym_sets (id, owner_id, workout_id, exercise_id, exercise_order, set_number, received_at)
+      VALUES ($1, $2, $3, $4, 0, 1, now())`, [crypto.randomUUID(), ownerA, w1.id, strangerBench]), { code: '23503' });
+    await assert.rejects(pool.query(`INSERT INTO gym_sets (id, owner_id, workout_id, exercise_id, exercise_order, set_number, received_at)
+      VALUES ($1, $2, $3, $4, 0, 1, now())`, [crypto.randomUUID(), ownerB, w1.id, strangerBench]), { code: '23503' });
+    await assert.rejects(pool.query(`INSERT INTO gym_workouts (id, owner_id, name, started_at, template_id, updated_at, received_at)
+      VALUES ($1, $2, 'Cross owner', now(), $3, now(), now())`, [crypto.randomUUID(), ownerB, push.id]), { code: '23503' });
+    await assert.rejects(pool.query(`UPDATE gym_sets SET exercise_id = $1 WHERE id = $2`, [strangerBench, stored.id]), { code: '23503' });
+    // external_id is unique per owner.
+    await assert.rejects(pool.query(`INSERT INTO gym_workouts (id, owner_id, name, started_at, external_id, updated_at, received_at)
+      SELECT $1, owner_id, 'Duplicate', now(), external_id, now(), now() FROM gym_workouts WHERE owner_id = $2 AND external_id IS NOT NULL LIMIT 1`,
+    [crypto.randomUUID(), ownerA]), { code: '23505' });
+
+    // Ten simultaneous syncs of the same new workout: one stored, the rest are reported stale.
+    const session = workout([set(bench.id), set(bench.id, { set_number: 2 })], { started_at: at(20), ended_at: at(20, 11),
+      updated_at: at(20, 11), external_id: 'hevy:2030-01-20T10:00:00Z', source: 'hevy' });
+    const results = await Promise.all(Array.from({ length: 10 }, () => gym.sync(ownerA, { workouts: [session] })));
+    assert.equal(results.filter(result => result.accepted.workouts.length === 1).length, 1);
+    assert.equal(results.filter(result => result.stale.workouts.length === 1).length, 9);
+    assert.equal((await pool.query('SELECT count(*) FROM gym_workouts WHERE id = $1', [session.id])).rows[0].count, '1');
+    assert.equal((await pool.query("SELECT count(*) FROM gym_sets WHERE workout_id = $1 AND status = 'active'", [session.id])).rows[0].count, '2');
+
+    // The cursor never skips a row: while an older transaction is still open, rows committed by a
+    // newer one are held back; once the older one commits, both appear, in order.
+    const { cursor } = await allChanges(gym, ownerA);
+    const slow = await pool.connect();
+    try {
+      await slow.query('BEGIN');
+      const early = exercise({ name: 'Synthetic slow writer', updated_at: at(21) });
+      await slow.query(UPSERT_GYM_EXERCISE, [early.id, ownerA, early.name, early.kind, early.muscle_group, null, null, 'active',
+        early.updated_at, new Date(gymNow).toISOString()]);
+      const late = exercise({ name: 'Synthetic fast writer', updated_at: at(21) });
+      assert.deepEqual((await gym.sync(ownerA, { exercises: [late] })).accepted.exercises, [late.id]);
+      const waiting = await gym.changes(ownerA, { cursor });
+      assert.deepEqual([waiting.exercises, waiting.has_more, waiting.next_cursor], [[], false, cursor]);
+      await slow.query('COMMIT');
+      assert.deepEqual((await allChanges(gym, ownerA, 1, cursor)).items.map(entry => entry.item.id), [early.id, late.id]);
+    } finally { slow.release(); }
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);
