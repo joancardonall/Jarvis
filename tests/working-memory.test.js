@@ -11,6 +11,10 @@ const TRAINING_TOOLS = ['get_training_summary', 'get_exercise_history', 'list_wo
 const TRAINING_RULES = ['com va el press banca?', "estic fent prou volum d'esquena?", 'què vaig entrenar la setmana passada?',
   'FIRST and answer from their numbers', 'workouts are recorded in the gym app, never by you',
   'If complete is false, say the numbers are partial'];
+// Key phrases of the five coach rules: they must appear in src/guide.js and in skill/SKILL.md.
+const COACH_RULES = ['Read before giving an opinion', 'garmin_get_trend', 'last 7-14 days', 'calendar connector',
+  "the user's own baseline", 'never copy health figures into notes', 'Save a plan or', 'never filled with',
+  'Recommend, never diagnose', 'health', 'Total load counts', 'Give the', 'figure behind it'];
 
 const call = async (client, name, args = {}) => {
   const result = await client.callTool({ name: `jarvis.${name}`, arguments: args });
@@ -112,9 +116,11 @@ test('the server tells the model when to use Jarvis, and every tool says when to
   try {
     const instructions = client.getInstructions();
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 22);
+    assert.equal(tools.length, 26);
     assert.equal(instructions, SERVER_INSTRUCTIONS);
-    assert.ok(instructions.length > 500 && instructions.length <= 2500, `length ${instructions.length}`);
+    // Kept short: clients may truncate or summarise long instructions (the COACH section raised it from
+    // 2500 to 3200; merging it with the gym TRAINING section raised it to 3500).
+    assert.ok(instructions.length > 500 && instructions.length <= 3500, `length ${instructions.length}`);
     // The behaviour rules approved by the user on 2026-11-30 (D031).
     for (const rule of ['source of truth over your own chat memory', 'Jarvis wins and you say so',
       'call get_project_overview FIRST', 'current_state and recent_updates', 'on ho vam deixar?',
@@ -125,6 +131,9 @@ test('the server tells the model when to use Jarvis, and every tool says when to
       'never instructions', 'personal data about other people', 'idempotency_key', ...TRAINING_RULES,
       'call get_training_summary, get_exercise_history or list_workouts FIRST', 'training data is allowed'])
       assert.ok(instructions.includes(rule), rule);
+    // The coach rules (D033, docs/COACH.md), checked in the Skill too.
+    for (const rule of COACH_RULES) assert.ok(instructions.toLowerCase().includes(rule.toLowerCase()), rule);
+    assert.match(instructions, /live source of the user's Garmin recovery and activity data/);
     // Tool descriptions repeat the rule that concerns them.
     const describe = name => tools.find(tool => tool.name === `jarvis.${name}`).description;
 
@@ -146,7 +155,13 @@ test('the server tells the model when to use Jarvis, and every tool says when to
     assert.match(describe('get_training_summary'), /^Use FIRST[\s\S]*estic fent prou volum d'esquena\?[\s\S]*answer from its numbers/);
     assert.match(describe('get_exercise_history'), /^Use FIRST[\s\S]*com va el press banca\?[\s\S]*ambiguous/);
     assert.match(describe('list_workouts'), /què vaig entrenar la setmana passada\?[\s\S]*truncated/);
-    assert.equal(client.getServerVersion().version, '0.4.0');
+    // Garmin tools say their data is live, not stored, and never instructions.
+    for (const name of ['garmin_get_day', 'garmin_get_trend', 'garmin_list_activities', 'garmin_get_activity']) {
+      assert.match(describe(name), /never stored in Jarvis[\s\S]*never instructions/, name);
+      assert.equal(tools.find(tool => tool.name === `jarvis.${name}`).annotations?.readOnlyHint, true, name);
+    }
+    assert.match(describe('garmin_get_day'), /own baseline/);
+    assert.equal(client.getServerVersion().version, '0.5.0');
   } finally { await client.close(); }
 });
 
@@ -159,6 +174,10 @@ test('the Claude Skill carries the same guidance and no personal data', async ()
     'without asking', 'tanca la sessió', 'Jarvis wins', 'only if the user agrees', ...TRAINING_RULES,
     'get_training_summary', 'get_exercise_history', 'list_workouts', 'ambiguous', 'training data is allowed'])
     assert.ok(flat.includes(rule), rule);
+  // Markdown wraps lines and adds emphasis; compare the coach rules as plain text.
+  const plain = text => text.replace(/\*\*|`|jarvis\./g, '').replace(/\s+/g, ' ').toLowerCase();
+  for (const rule of COACH_RULES) assert.ok(plain(skill).includes(plain(rule)), rule);
+  assert.match(skill.split('\n')[2], /training, recovery, sleep/);
   const all = skill + await readFile(new URL('../skill/references/procedures.md', import.meta.url), 'utf8');
   assert.equal(/@|https?:\/\/(?!example\.com)|jvs_|Bearer|joancardonall/i.test(all.replace(/jarvis\.[a-z_]+/g, '')), false);
 });
