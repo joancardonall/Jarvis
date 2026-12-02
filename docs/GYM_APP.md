@@ -1,8 +1,11 @@
 # App de gimnàs — disseny
 
-**Estat: PROPOSAT, pendent d'aprovació de l'usuari (2026-11-30).** No hi ha res implementat.
-Quan s'aprovi, cada decisió de la secció final es registrarà a [DECISIONS](DECISIONS.md) i
-aquest document passarà a ser el document principal de l'app.
+**Estat: APROVAT per l'usuari el 2026-12-02, en implementació a la branca `feat/gym-app`.**
+S'aproven G1, G2, G3, G4 i G7. **G5 no s'aplica:** la interfície es queda en anglès. **G6 no
+s'aplica:** la importació de Hevy es fa amb una ordre del desenvolupador al portàtil, a partir
+del fitxer CSV exportat (`workout_data.csv`, dades reals, ignorat per Git). El
+[contracte tècnic](#contracte-tècnic-aprovat-2026-12-02) del final d'aquest document mana sobre
+les seccions «proposades» de més amunt quan discrepen. Aquest és el document principal de l'app.
 
 **Origen:** l'usuari va demanar el 2026-11-30 una app pròpia per registrar entrenaments de
 gimnàs, perquè Hevy no té connector per a Claude (regla de [D030](DECISIONS.md)). Es parteix de
@@ -185,3 +188,140 @@ envia per lots. Reimportar no duplica res (`external_id = hevy:<inici>`).
   però un entrenament no sincronitzat es podria perdre: l'app avisarà si hi ha enviaments
   pendents.
 - L'app de l'Iago no s'ha executat; la valoració és de lectura del codi.
+
+## Contracte tècnic (aprovat 2026-12-02)
+
+Aquesta secció és el contracte que comparteixen el backend, l'app i les eines. Els noms de
+camps són en anglès perquè són codi.
+
+### Format de Hevy verificat
+
+Capçalera real del CSV (comprovada el 2026-12-02 sense copiar-ne cap fila):
+`title, start_time, end_time, description, exercise_title, superset_id, exercise_notes,
+set_index, set_type, weight_kg, reps, distance_km, duration_seconds, rpe`. Una fila per sèrie.
+Les dates són hora local sense zona (`30 Nov 2026, 15:46`): s'interpreten com a
+`Europe/Madrid`. `set_index` comença a 0. `set_type`: `normal`, `warmup`, `dropset`,
+`failure` (a l'export actual només hi ha `normal`).
+
+### Identificadors i temps
+
+- Tots els `id` són UUID v4 generats pel client (`crypto.randomUUID()`), i fan de clau
+  d'idempotència.
+- Els instants viatgen com a text ISO-8601 en UTC (`2026-12-02T16:30:00.000Z`). Pesos en kg.
+- `updated_at` el posa el client quan canvia l'element. El servidor desa a més el seu propi
+  instant de recepció, que és el que fa servir el cursor de `changes`.
+
+### `POST /api/v1/gym/sync`
+
+Cos JSON de fins a **256 KiB** (només aquesta ruta; la resta continua a 16 KiB). Com a màxim
+**200 exercicis, 100 plantilles, 25 entrenaments** i **300 sèries per entrenament** per petició.
+Les tres llistes són opcionals.
+
+```json
+{
+  "exercises": [{ "id": "uuid", "name": "Bench Press (Barbell)", "kind": "weight_reps",
+    "muscle_group": "chest", "secondary_muscles": ["triceps"], "rest_seconds": 120,
+    "status": "active", "updated_at": "…" }],
+  "templates": [{ "id": "uuid", "name": "Push", "folder": null,
+    "exercises": [{ "exercise_id": "uuid", "sets": 3, "rest_seconds": null }],
+    "status": "active", "updated_at": "…" }],
+  "workouts": [{ "id": "uuid", "name": "Push", "started_at": "…", "ended_at": "…",
+    "template_id": null, "notes": null, "source": "app", "external_id": null,
+    "status": "done", "updated_at": "…",
+    "sets": [{ "id": "uuid", "exercise_id": "uuid", "exercise_order": 0, "set_number": 1,
+      "kind": "normal", "weight_kg": 80, "reps": 10, "seconds": null, "rpe": null,
+      "notes": null, "completed_at": "…" }] }]
+}
+```
+
+Valors permesos: `kind` d'exercici `weight_reps | bodyweight_plus | reps_only | duration`;
+`muscle_group` i `secondary_muscles` de la llista `chest, shoulders, triceps, biceps, lats,
+upper_back, traps, quads, hamstrings, glutes, calves, core, full_body, other`; `status`
+d'exercici i plantilla `active | archived`; `status` d'entrenament `done | discarded`; `source`
+`app | hevy`; `kind` de sèrie `normal | warmup | drop | failure`; `secondary_muscles` pot ser
+`null` (l'app fa servir la seva suposició pel nom). `rpe` de 1 a 10 amb passos de 0,5.
+
+Regles del servidor:
+
+1. Es processa en aquest ordre: exercicis, plantilles, entrenaments. Cada element és
+   independent: un element invàlid no fa fallar els altres.
+2. **Guanya l'última versió:** si l'element no existeix, es crea; si existeix i el
+   `updated_at` rebut és més nou, se substitueix; si és igual o més antic, no es toca.
+3. Un entrenament porta **totes** les seves sèries. Les sèries desades que ja no hi són es
+   marquen `discarded` (el Worker no esborra files).
+4. Una referència a un exercici que no existeix per a aquest propietari rebutja l'element.
+5. `external_id` és únic per propietari quan no és nul.
+
+Resposta `200`:
+
+```json
+{ "accepted": { "exercises": ["uuid"], "templates": [], "workouts": [] },
+  "stale":    { "exercises": [], "templates": [], "workouts": [] },
+  "rejected": [{ "type": "workout", "id": "uuid", "reason": "unknown_exercise" }],
+  "server_time": "…" }
+```
+
+`accepted` i `stale` volen dir que el client pot treure l'element de la cua (a `stale` el
+servidor ja en tenia una versió igual o més nova). `rejected` no es reintenta automàticament:
+l'app el conserva i avisa. Un cos mal format sencer retorna `422 invalid_gym_sync`.
+
+### `GET /api/v1/gym/changes?cursor=…&limit=…`
+
+Retorna el que el servidor ha rebut després del cursor, per ordre de recepció. Sense `cursor`
+comença des del principi (mòbil nou). `limit` de 1 a 200 elements (per defecte 100); els
+entrenaments porten les seves sèries actives.
+
+```json
+{ "exercises": [], "templates": [], "workouts": [],
+  "next_cursor": "text opac", "has_more": false, "server_time": "…" }
+```
+
+El client desa `next_cursor` i repeteix mentre `has_more` sigui cert. El cursor és opac: només
+el servidor l'interpreta, i un cursor invàlid retorna `422 invalid_cursor`.
+
+### Tokens limitats a l'app (G4)
+
+- L'app es registra com qualsevol client (`POST /oauth/register`) amb l'única adreça de retorn
+  `https://<worker>/gym/callback` (o `http://localhost|127.0.0.1` en desenvolupament local).
+- Quan l'adreça de retorn d'una autorització és exactament `<origen>/gym/callback`, el servidor
+  marca la concessió amb `audience = 'gym'` (columna nova a `oauth_grants`; la resta queden
+  `full`). L'abast el decideix **el servidor**, mai un paràmetre del client, i es conserva en
+  renovar el token.
+- Un token `gym` només és acceptat a `/api/v1/gym/*`. A `/mcp` i a la resta de `/api/v1/*`
+  retorna `403 insufficient_scope`. Un token `full` (Claude, token de desenvolupament) també pot
+  cridar `/api/v1/gym/*`.
+- La pantalla de consentiment diu clarament que és l'app de gimnàs i que l'accés és limitat.
+- Peticions amb `Origin` igual a l'origen del mateix Worker s'accepten **només** a
+  `/api/v1/gym/*`, `POST /oauth/token` i `POST /oauth/register` (l'app necessita les dues
+  últimes per iniciar sessió; no fan servir galetes, de manera que no obren CSRF). Qualsevol
+  altre `Origin` continua rebutjat amb `403 origin_forbidden`.
+
+### Fitxers de l'app
+
+- `apps/gym/` té el seu `package.json`. El build escriu a `apps/gym/dist/gym/…` i un fitxer
+  `apps/gym/dist/_headers` amb la política de seguretat de continguts. El Worker publica
+  `apps/gym/dist` com a *static assets*; l'app es veu a `/gym/`.
+- Rutes de l'app amb *hash* (`/gym/#/history`) perquè només calguin dues adreces reals:
+  `/gym/` i `/gym/callback`.
+- El *service worker* té abast `/gym/` i no desa mai a la memòria cau respostes de `/api/` ni
+  de `/oauth/`.
+
+### Càlculs compartits
+
+`src/gym-calc.js` (JavaScript simple, sense dependències, provat amb `node:test`) conté 1RM
+estimat (Brzycki), rècords, sèries per múscul i setmana, volum i ritme de progrés. El fan servir
+les eines MCP i l'app, que l'importa en lloc de la seva còpia en TypeScript.
+
+### Eines MCP (només lectura, G7)
+
+`jarvis_get_training_summary`, `jarvis_get_exercise_history` i `jarvis_list_workouts`, amb
+`readOnlyHint`. Tot el text que retornen (noms, notes) és dada, mai instrucció.
+
+### Importació de Hevy (ordre del desenvolupador)
+
+`npm run gym:import-hevy -- <fitxer.csv>` previsualitza (entrenaments, sèries, exercicis nous)
+sense escriure res; amb `--confirm` escriu. Cada entrenament porta
+`external_id = hevy:<inici en UTC>` i `source = hevy`: reimportar no duplica res. Els exercicis
+es troben pel nom (sense distingir majúscules) i, si no hi són, es creen amb el múscul deduït
+del nom. Després, el mòbil ho rep amb `changes`. Executar-la contra Neon és una acció de
+l'usuari.

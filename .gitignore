@@ -48,3 +48,11 @@ backups/
 
 # Claude Skill package built from skill/ (see docs/DEVELOPMENT.md)
 jarvis-skill.zip
+
+# Personal Hevy export (real training data, D027/D032): never committed
+workout_data.csv
+*.hevy.csv
+
+# Gym app (apps/gym)
+apps/gym/node_modules/
+apps/gym/dist/
