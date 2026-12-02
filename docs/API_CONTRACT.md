@@ -10,7 +10,10 @@ d'exportació i el camp `course_id` (D027–D028) estan **desplegades** des del 
 una connexió OAuth real pel Worker públic. Els camps de D031 (`current_state`, procedència de
 les notes, tipus `update` i `recent_updates`) estan **implementats a `feat/working-memory`, no
 desplegats**. Les rutes `garmin/*` de l'entrenador (D033, [COACH](COACH.md)) estan
-**implementades a `feat/garmin-coach`, no desplegades ni verificades amb el compte real**. API i MCP criden els
+**desplegades des del 2026-12-02** (verificades amb el compte real des del Mac; la crida
+autenticada pel Worker publicat continua pendent, vegeu [CURRENT_STATE](CURRENT_STATE.md)). Les
+rutes `gym/*` (D034, [GYM_APP](GYM_APP.md)) estan **implementades i verificades en local, no
+desplegades**. API i MCP criden els
 mateixos serveis ([MCP_CONTRACT](MCP_CONTRACT.md)), per tant validació i errors són
 idèntics.
 
@@ -45,6 +48,11 @@ JSON (`Content-Type: application/json`). No hi ha cap ruta `DELETE`.
 | GET /api/v1/garmin/trend | Query `start_date`, `end_date` (màxim 28 dies) | 200 `{start_date, end_date, days, averages}` |
 | GET /api/v1/garmin/activities | Query `start_date?`, `end_date?`, `limit?` (1–50, per defecte 20) | 200 `{activities}` |
 | GET /api/v1/garmin/activities/{id} | Id numèric de Garmin | 200 activitat amb detall |
+| POST /api/v1/gym/sync | Cos de fins a **256 KiB** amb `exercises?`, `templates?`, `workouts?` | 200 `{accepted, stale, current, rejected, server_time}` (D034) |
+| GET /api/v1/gym/changes | Query `cursor?`, `limit?` (1–200, per defecte 100) | 200 `{exercises, templates, workouts, next_cursor, has_more, server_time}` |
+| GET /api/v1/gym/summary | Query `range?` (`4W`, `12W`, `1Y`, `ALL`) o `from?` i `to?` | 200 resum d'entrenament |
+| GET /api/v1/gym/exercise-history | Query `exercise_id` o `name`; `sessions?` (1–100) | 200 historial d'un exercici |
+| GET /api/v1/gym/workouts | Query `from`, `to?`, `include_sets?`, `order?`, `limit?` (1–50; amb sèries, màxim 10) | 200 entrenaments |
 
 Camps desconeguts, al cos o a la query, es rebutgen amb 422. `idempotency_key` mai va al
 cos (422): només a la capçalera. `owner_id`, `id`, dates del servidor (`created_at`,
@@ -142,11 +150,12 @@ per això no porta `Idempotency-Key` (és un `PUT`). Resposta: `id`, `course_id`
 ## Exportació (D027)
 
 `GET /api/v1/export` retorna tot el que Jarvis guarda del propietari: `exported_at`,
-`truncated` i les llistes `projects`, `tasks`, `notes`, `courses` i `course_groups`,
+`truncated`, `truncated_tables` (les llistes tallades pel límit) i les llistes `projects`, `tasks`, `notes`, `courses`, `course_groups` i, des de D034, `gym_exercises`, `gym_templates`, `gym_workouts` i `gym_sets`,
 **incloent arxivats, cancel·lats i inactius**, en la mateixa forma pública que la resta de
 rutes (sense propietari, claus d'idempotència ni empremtes). Com a màxim 1.000 files per
-taula (perquè la resposta càpiga en una sola petició); si alguna en té més, `truncated: true`
-i per tenir-ho tot cal una còpia (`npm run db:backup`).
+taula (perquè la resposta càpiga en una sola petició; al gimnàs, 5.000 entrenaments i 20.000
+sèries); si alguna en té més, `truncated: true` i `truncated_tables` diu quines, i per tenir-ho
+tot cal una còpia (`npm run db:backup`).
 
 ## Resum diari
 
@@ -209,6 +218,30 @@ ordre. `type`, `status` i els altres codis de Garmin només surten si són `[A-Z
 40); si no, `null`. No es retornen coordenades, noms de lloc, nom o imatge de perfil ni
 identificadors de compte.
 
+## Gimnàs (D034)
+
+**Estat:** implementat i verificat en local; **no desplegat**. Les cinc rutes són sota
+`/api/v1/gym/` i són les úniques que accepta un token de l'app (`audience = gym`, vegeu
+[Autenticació](#autenticació)); un token `full` també les pot cridar. **El contracte complet
+(camps de cada element, valors permesos, regles del servidor, codis de rebuig i cursor) és a
+[GYM_APP](GYM_APP.md#contracte-tècnic)** i no es repeteix aquí. Resum:
+
+- `POST /gym/sync` és l'única ruta amb un límit de cos de **256 KiB** (les altres, 16 KiB).
+  Fins a 200 exercicis, 100 plantilles, 25 entrenaments i 300 sèries per entrenament. Cada
+  element és independent; guanya l'última versió segons `updated_at`. Repetir un lot no canvia
+  res. La resposta classifica cada element a `accepted`, `stale` o `rejected` (amb un `reason`:
+  `invalid_item`, `future_updated_at`, `id_conflict`, `unknown_exercise`, `unknown_template` o
+  `external_id_conflict`); `current` porta la versió desada de cada `stale`, perquè el mòbil
+  l'adopti.
+- `GET /gym/changes` pagina amb un **cursor opac** (versió 2, lligat a la base de dades). Un cursor
+  d'una altra base o d'una versió antiga retorna `422 invalid_cursor` i el client torna a
+  començar sense cursor.
+- `summary`, `exercise-history` i `workouts` són les operacions de les eines MCP d'entrenament i
+  responen igual; camps i límits a [MCP_CONTRACT](MCP_CONTRACT.md#eines-dentrenament-del-gimnàs-d034).
+  Dates de calendari a Europe/Madrid, setmanes de dilluns a diumenge.
+- Errors: `invalid_gym_sync`, `invalid_gym_changes`, `invalid_cursor` i `invalid_gym_filter` (422),
+  `request_too_large` (413) i `insufficient_scope` (403, token de l'app fora del gimnàs).
+
 ## Formats comuns
 
 **Dates de calendari**: `YYYY-MM-DD`, sense hora, interpretades a Europe/Madrid
@@ -239,7 +272,7 @@ desat el registre. Només reintentar amb la mateixa clau permet deduplicar-lo.
 
 Cos HTTP d'error: `{"error":"code"}`. 400 JSON invàlid o HTTPS requerit,
 401 credencial invàlida/caducada, 403 origen prohibit, 404 recurs/ruta absent,
-409 conflicte d'idempotència, 413 cos >16 KiB, 415 Content-Type incorrecte,
+409 conflicte d'idempotència, 413 cos >16 KiB (>256 KiB a `gym/sync`), 415 Content-Type incorrecte,
 422 dades/clau/UUID invàlids, 429 Garmin limita peticions, 502 Telegram o Garmin han fallat, 503 configuració incompleta o
 servei no disponible. Errors inesperats es redueixen a 503 sense detall intern.
 
@@ -259,6 +292,9 @@ servei no disponible. Errors inesperats es redueixen a 503 sense detall intern.
 | `idempotency_conflict` | 409 | Mateixa clau amb contingut diferent |
 | `telegram_failed` | 502 | Telegram no ha acceptat el missatge |
 | `telegram_not_configured` | 503 | Falten `TELEGRAM_BOT_TOKEN` o `TELEGRAM_CHAT_ID` vàlids |
+| `invalid_gym_sync`, `invalid_gym_changes`, `invalid_gym_filter` | 422 | Cos de sincronització, paràmetres de `changes` o filtres de les lectures del gimnàs invàlids |
+| `invalid_cursor` | 422 | Cursor de `changes` mal format, d'una altra base de dades o d'una versió antiga: tornar a començar sense cursor |
+| `insufficient_scope` | 403 | Token limitat a l'app (`gym`) a una ruta que no és `/api/v1/gym/*` |
 | `invalid_garmin_input` | 422 | Data impossible o mal formada, rang invertit o de més de 28 dies, `limit` fora d'1–50, id no numèric |
 | `garmin_activity_not_found` | 404 | Garmin no té aquesta activitat |
 | `garmin_rate_limited` | 429 | Garmin ha respost 429; no reintentar en bucle |
@@ -277,8 +313,11 @@ Totes les rutes privades (`/api/v1/…` i `/mcp`) requereixen
 `Authorization: Bearer <token>`, amb una d'aquestes credencials:
 
 - **Access token OAuth** (`jvs_at_…`, 1 h), obtingut amb el flux de D023. És la via
-  principal; API i MCP accepten els mateixos tokens. Sense scopes funcionals: un token
-  dona accés complet al propietari.
+  principal; API i MCP accepten els mateixos tokens. Un token normal (`audience = full`)
+  dona accés complet al propietari. **Excepció (D034, G4):** un token d'una connexió creada
+  amb l'adreça de retorn exacta `<origen>/gym/callback` (`audience = gym`, decidit pel
+  servidor) només funciona a `/api/v1/gym/*`; a `/mcp`, `/api/v1/garmin/*` i la resta respon
+  `403 insufficient_scope`.
 - **Token fix de desenvolupament** (D013/D022), opcional: només funciona si està configurat
   i vigent; serveix per a scripts i verificacions.
 
@@ -301,10 +340,19 @@ porten `Cache-Control: no-store` i `Referrer-Policy: no-referrer` (les pàgines 
 | GET /oauth/callback | `code` i `state` de GitHub | 302 al `redirect_uri` del client amb `code`, `state` i `iss` |
 | POST /oauth/token | Formulari urlencoded: `grant_type`, `client_id`, `resource?` i `code` + `code_verifier` + `redirect_uri` o `refresh_token` | 200 `access_token`, `token_type: "Bearer"`, `expires_in: 3600`, `refresh_token`, `scope` |
 
-Adreces de retorn admeses: els callbacks de Claude (`https://claude.ai/api/mcp/auth_callback`
+Adreces de retorn admeses: `<origen>/gym/callback` (l'app de gimnàs, D034, que dona un token
+limitat), els callbacks de Claude (`https://claude.ai/api/mcp/auth_callback`
 i la variant `claude.com`) o loopback `http://localhost` / `http://127.0.0.1` (Claude Code). En loopback el port
 pot ser diferent del registrat (RFC 8252); host, camí i la resta han de coincidir.
 `resource`, si s'envia, ha de ser aquest servidor. Cada refresc retorna un refresh token nou.
+
+**Regla de navegació (D034).** Quan el navegador envia capçaleres `Sec-Fetch-*`, `GET
+/oauth/authorize`, `POST /oauth/authorize` i `GET /oauth/callback` només s'accepten com a
+**navegació de pàgina completa** (el `POST`, a més, del mateix origen); si no, 403 amb una pàgina
+HTML. Un client sense aquestes capçaleres conserva les comprovacions anteriors. La pantalla
+de consentiment de l'app de gimnàs envia `Cross-Origin-Opener-Policy: noopener-allow-popups`.
+`Origin` del mateix origen només s'accepta a `/api/v1/gym/*`, `POST /oauth/token` i `POST
+/oauth/register`. Motius a [SECURITY_PRIVACY](SECURITY_PRIVACY.md#app-de-gimnàs-d034).
 
 Errors en format OAuth `{"error":"code"}`: `invalid_redirect_uri` (400, registre),
 `invalid_client` (401, `client_id` no vàlid), `invalid_grant` (400, codi o refresh token

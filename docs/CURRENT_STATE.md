@@ -164,8 +164,8 @@ falla, l'eina sencera retorna l'error (sense resultats parcials).
 **Pendent de l'usuari:** pujar la Skill nova, obrir un xat nou i provar («com he dormit?», «què
 entreno avui?»); revisar les cinc regles d'entrenador de [COACH](COACH.md); renovar la clau de
 Garmin abans que caduqui (2027-12 com a màxim). **Integració amb D034:** `feat/gym-app` ja incorpora aquesta
-branca (un sol Worker). Un token `gym` rep `403 insufficient_scope` a `/api/v1/garmin/*` i a
-`/mcp` (provat; vegeu la secció de D034), i el text de la guia es va ajustar al límit de les proves
+branca (un sol Worker). Un token `gym` rep `403 insufficient_scope` a `/mcp` i a la resta de rutes (provat) i, per
+la mateixa regla de prefix, a `/api/v1/garmin/*` (sense prova pròpia; vegeu la secció de D034), i el text de la guia es va ajustar al límit de les proves
 (unes 3.450 lletres de 3.500).
 
 **Experiment Garmin (2026-12-02), verificat amb el compte real de l'usuari:** la **Garmin Personal

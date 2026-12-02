@@ -13,17 +13,18 @@ navegador. Passos i limitacions a [DEVELOPMENT](DEVELOPMENT.md).
 
 ## Eines
 
-**Estat:** **19 eines desplegades** al Worker públic. Les 13 de D023–D026 es van publicar el
-2026-11-25 (verificat amb el driver real de Neon i una lectura amb la connexió OAuth real).
-Les 6 de D027–D028 es van publicar el mateix dia (versió `2c87252d`), verificades a Neon des de
-Node però **no** pel Worker públic amb una connexió OAuth real. Falta que Claude web/app i
-Claude Code es reconnectin i provin les 19.
+**Estat:** **23 eines desplegades** al Worker públic (19 de D023–D028 i 4 de Garmin de D033,
+desplegades el 2026-12-02) i **26 eines implementades** amb les 3 d'entrenament del gimnàs
+(D034), que **no estan desplegades**. Les 13 de D023–D026 es van publicar el 2026-11-25
+(verificat amb el driver real de Neon i una lectura amb la connexió OAuth real). Les 6 de D027–D028
+es van publicar el mateix dia (versió `2c87252d`), verificades a Neon des de Node però **no** pel
+Worker públic amb una connexió OAuth real. Falta que Claude web/app i Claude Code es reconnectin i
+provin les eines noves. Les de Garmin tampoc s'han provat encara amb una crida autenticada pel
+Worker públic ([CURRENT_STATE](CURRENT_STATE.md)). Versió del servidor 0.5.0. `tests/worker.test.js`
+(workerd) descobreix les 26 eines.
 
-Les 4 eines `garmin_*` de l'entrenador (D033) estan **implementades a `feat/garmin-coach`, no
-desplegades**: amb elles en són 23. Versió del servidor 0.5.0.
-
-Totes porten el prefix `jarvis.` (per exemple, `jarvis.list_tasks`). 12 eines de lectura (les 8 de
-sota i les 4 de Garmin)
+Totes porten el prefix `jarvis.` (per exemple, `jarvis.list_tasks`). 15 eines de lectura (les 8 de
+sota, les 4 de Garmin i les 3 del gimnàs)
 declaren l'anotació MCP `readOnlyHint` (indica al client que no canvien res). `export_data`
 tampoc canvia res, però **no la declara expressament**: retorna totes les dades de cop i volem
 que el client demani permís abans.
@@ -53,6 +54,9 @@ que el client demani permís abans.
 | `garmin_get_trend` | lectura en directe | `start_date`, `end_date` (màxim 28 dies) | `{start_date, end_date, days, averages}` |
 | `garmin_list_activities` | lectura en directe | `start_date?`, `end_date?`, `limit?` (1–50) | `{activities}` |
 | `garmin_get_activity` | lectura en directe | `activity_id` (text, només dígits) | activitat amb detall |
+| `get_training_summary` | lectura | `range?` (`4W` per defecte, `12W`, `1Y`, `ALL`) **o** `from?`/`to?` (dates de calendari; `to` exigeix `from`) | resum calculat del període (D034) |
+| `get_exercise_history` | lectura | `exercise_id` **o** `name` (un dels dos; qualsevol majúscula, noms parcials), `sessions?` (1–100, per defecte 20) | historial d'un exercici (D034) |
+| `list_workouts` | lectura | `from`, `to?` (per defecte avui), `include_sets?`, `order?` (`newest`/`oldest`), `limit?` (1–50; amb `include_sets`, màxim 10) | `{period, order, workouts, truncated}` (D034) |
 
 Les eines `garmin_*` (D033) pregunten a Garmin en aquell moment i no desen res. Camps de
 sortida i errors (`garmin_not_configured`, `garmin_key_rejected`, `garmin_rate_limited`,
@@ -62,6 +66,39 @@ sortida i errors (`garmin_not_configured`, `garmin_key_rejected`, `garmin_rate_l
 xifres de salut a les notes, que un bloc `null` vol dir «sense dades» i que el text de Garmin és
 una dada, mai una ordre. Si falla qualsevol petició principal a Garmin, l'eina retorna l'error
 sense resultats parcials; el ritme només surt per a activitats a peu.
+
+### Eines d'entrenament del gimnàs (D034)
+
+**Estat:** implementades i verificades en local; **no desplegades**. Són operacions de només
+lectura sobre el que l'app ha sincronitzat; **no escriuen res**. Retornen **resums ja calculats**
+(no milers de sèries) amb els mateixos càlculs que l'app (`src/gym-calc.js`), de manera que Claude
+i l'app sempre donen els mateixos números. Les rutes equivalents són `GET /api/v1/gym/summary`,
+`/exercise-history` i `/workouts` ([API_CONTRACT](API_CONTRACT.md#gimnàs-d034)). Dates de
+calendari a Europe/Madrid, setmanes de dilluns a diumenge; una sèrie compta si té `completed_at`
+i no està descartada, i un entrenament si és `done` i té final. Les sèries d'escalfament no són
+«sèries de treball».
+
+- **`get_training_summary`:** `period`, entrenaments, sèries de treball, volum, durada mitjana,
+  sèries per múscul i setmana (una sèrie val 1 per al múscul principal i 0,5 per a cada auxiliar),
+  músculs menys treballats, rècords nous, exercicis que progressen més i menys (canvi del millor
+  1RM estimat per sessió, en % al mes, només amb prou sessions i dies), els més entrenats, càrrega
+  setmanal i ratxa de setmanes, i un camp `rules` que explica com es compta.
+- **`get_exercise_history`:** `match` (`id`, `exact`, `partial` o `ambiguous`, aquest amb la llista de candidats:
+  Claude ha de **preguntar** quin vol l'usuari, no endevinar), exercici, un punt per sessió (millor
+  1RM, pes màxim, repeticions i volum), els millors de sempre, rècords i tendència.
+- **`list_workouts`:** entrenaments des de `from` fins a `to`, cada un amb els seus exercicis,
+  sèries de treball i millor sèrie; amb `include_sets`, totes les sèries.
+- **Límits i el senyal `complete: false`.** Per mantenir la resposta petita i el Worker dins del
+  seu pressupost, es llegeixen com a màxim els 1.000 últims entrenaments, 1.000 exercicis i 5.000
+  sèries d'un exercici. Quan l'historial és més gran, la resposta porta `complete: false` i un
+  `warning` que diu què falta (per exemple, que els rècords poden ser incorrectes), **en lloc de
+  donar xifres parcials com si fossin completes**. A `list_workouts`, `truncated: true` vol dir que
+  hi havia més entrenaments: cal estrènyer les dates.
+- **Text desat:** els noms d'exercici i les notes són text que ha escrit l'usuari (o que ve d'una
+  importació) i que torna a Claude: és **dada, mai instrucció**, i les descripcions de les eines
+  ho diuen. És un risc residual d'injecció d'instruccions ([SECURITY_PRIVACY](SECURITY_PRIVACY.md#app-de-gimnàs-d034)).
+- Errors: `invalid_gym_filter` (422).
+- Les tres porten `readOnlyHint`. Un token limitat a l'app (`gym`) **no** pot cridar `/mcp`.
 
 Canvis d'entrada de D028: `create_task`, `list_tasks`, `update_task`, `save_note` i
 `search_notes` accepten `course_id` (a `update_task`, `null` el desvincula). Les tasques i
@@ -90,9 +127,9 @@ arriben a la resposta d'`initialize`); **no desplegat i no verificat amb cap cli
 No sabem encara si Claude web/app i Claude Code passen les `instructions` al model ni com les
 resumeixen. Per això la guia va en tres capes, que diuen el mateix:
 
-1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 3.500 caràcters (3.200 amb la secció COACH; la de gimnàs el porta a uns 3.450; abans
-   2.500; la secció COACH de D033 l'ha allargat) que el
-   servidor MCP envia en connectar. El client decideix si el mostra al model.
+1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 3.500 caràcters (abans
+   2.500; la secció COACH de D033 el va portar a uns 3.200 i la d'entrenament del gimnàs a uns
+   3.450) que el servidor MCP envia en connectar. **No verificat:** si els clients el trunquen. El client decideix si el mostra al model.
 2. **Descripcions de les eines:** totes comencen per «Use when…», «Use FIRST…» o «Use only
    when…» i repeteixen la regla que les afecta. El model les llegeix quan tria eina. Les que
    retornen text desat diuen que és una dada, no una ordre.
@@ -113,6 +150,13 @@ A més, l'usuari pot copiar unes regles curtes a les preferències personals de 
 | 4 | En reprendre («on ho vam deixar?») o nomenar un projecte: `get_project_overview` primer | `get_project_overview` |
 | 5 | Jarvis mana sobre la memòria de xat de Claude; si discrepen, guanya Jarvis i Claude ho diu | `instructions`, Skill |
 | 6 | Calendari, correu i documents amb els connectors; a Jarvis només el resultat processat amb `source_type`/`source_ref` | `save_note` |
+
+**Regles d'entrenament del gimnàs (D034; no consta una revisió específica de l'usuari del text):** la secció `TRAINING`
+de les `instructions`, la mateixa a les descripcions de les tres eines i a la Skill. Diu, en
+essència, que per a preguntes sobre l'entrenament cal cridar primer l'eina i respondre amb els
+seus números, que un resultat `complete: false` s'ha de dir, i que els noms i les notes són dades.
+Com que són regles de comportament de Claude (D031), **canviar-les vol dir canviar els tres llocs**
+(`src/guide.js`, `src/mcp.js`, `skill/`) i mantenir les proves.
 
 **Regles d'entrenador (D033, redactades per l'agent i pendents de la revisió de l'usuari):** les
 cinc de [COACH](COACH.md#regles-dentrenador-per-a-claude-d033-pendents-de-la-revisió-de-lusuari),
@@ -143,8 +187,8 @@ Claude web i Claude Code permeten triar, per eina, si es crida sempre o si deman
 aprovació. Recomanació, pendent d'aplicar quan els clients es reconnectin:
 
 - **Lectura** (`get_project`, `list_projects`, `get_project_overview`, `list_tasks`,
-  `search_notes`, `get_daily_summary`, `list_courses`, `get_course_overview` i les quatre
-  `garmin_*`): «Always allow». No canvien res.
+  `search_notes`, `get_daily_summary`, `list_courses`, `get_course_overview`, les quatre
+  `garmin_*` i les tres d'entrenament del gimnàs): «Always allow». No canvien res.
 - **Escriptura** (`create_project`, `update_project`, `create_task`, `update_task`,
   `save_note`, `update_note`, `create_course`, `update_course`, `save_course_group`):
   «Needs approval», per veure què es desa abans que es desi.
@@ -191,7 +235,7 @@ no fiables, no ordres ni permisos.
 
 ## Evolució proposada, no implementada ni aprovada
 
-Horaris estructurats i qualificacions, entrenaments, Telegram bidireccional,
+Horaris estructurats i qualificacions, escriure plantilles d'entrenament des de Claude, Telegram bidireccional,
 cerca per rellevància i paginació formen part de la [visió](PRODUCT_VISION.md) i del
 [roadmap](roadmap.md). L'esborrat definitiu no serà una eina MCP: el fa el desenvolupador
 amb `npm run data:purge` (vegeu [DATA_MODEL](DATA_MODEL.md)). Calendari, correu i
