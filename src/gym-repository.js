@@ -152,6 +152,27 @@ export const GYM_CHANGES_SETS = `
     SELECT id FROM gym_workouts WHERE ${AFTER_CURSOR} ORDER BY received_xid, received_seq LIMIT $4)
   ORDER BY workout_id, exercise_order, set_number, id`;
 
+// The stored version of every item of a sync batch that came back "stale", read at the end of the
+// same transaction (POST /sync returns it as `current`, so the phone can replace its losing local
+// version). $2/$3: ids and updated_at of the batch's items of that type. A row is stale for this
+// batch when the stored updated_at is the same or newer than the one sent and this transaction did
+// not write it (rows accepted here carry this transaction's id in received_xid). Rejected items are
+// never included: their reason is decided after "stale", so their stored version (if any) is older.
+const STALE_ROWS = (table, alias) => `${table} ${alias}
+    JOIN unnest($2::uuid[], $3::timestamptz[]) AS sent(id, updated_at) ON sent.id = ${alias}.id
+    WHERE ${alias}.owner_id = $1 AND ${alias}.updated_at >= sent.updated_at AND ${alias}.received_xid <> pg_current_xact_id()`;
+const prefixed = (alias, columns) => columns.split(',').map(column => `${alias}.${column.trim()}`).join(', ');
+export const CURRENT_GYM_EXERCISES = `SELECT DISTINCT ON (x.id) ${prefixed('x', EXERCISE_COLUMNS)} FROM ${STALE_ROWS('gym_exercises', 'x')}`;
+export const CURRENT_GYM_TEMPLATES = `SELECT DISTINCT ON (x.id) ${prefixed('x', TEMPLATE_COLUMNS)} FROM ${STALE_ROWS('gym_templates', 'x')}`;
+export const CURRENT_GYM_WORKOUTS = `SELECT DISTINCT ON (x.id) ${prefixed('x', WORKOUT_COLUMNS)} FROM ${STALE_ROWS('gym_workouts', 'x')}`;
+// Active sets of those workouts. A separate statement: under READ COMMITTED a write committed by
+// another request between the two reads could make them differ; that write also moves the workout's
+// receive marker, so the next GET /changes delivers the consistent version.
+export const CURRENT_GYM_SETS = `
+  SELECT ${SET_COLUMNS} FROM gym_sets
+  WHERE owner_id = $1 AND status = 'active' AND workout_id IN (SELECT x.id FROM ${STALE_ROWS('gym_workouts', 'x')})
+  ORDER BY workout_id, exercise_order, set_number, id`;
+
 // Read methods for the coach tools (src/gym-coach.js). Two fixed orders instead of SQL built
 // from input: oldest first, or newest first (the coach reads recent history first, so a limit
 // leaves out the oldest workouts, never the latest).
@@ -210,7 +231,9 @@ export function gymOperations(run, transaction) {
   const atomically = (statements, options) =>
     transaction(statements.map(({ text, values }) => ({ text, values: prepare(values) })), options);
   return {
-    // Items are already validated by src/gym.js. Returns [{ type, id, outcome }] in input order.
+    // Items are already validated by src/gym.js. Returns { outcomes: [{ type, id, outcome }] in input
+    // order, current: { exercises, templates, workouts, sets } } where `current` holds the stored
+    // version of every stale item, read at the end of the same transaction.
     async syncGym(owner, { exercises = [], templates = [], workouts = [] }, now) {
       const items = [
         ...exercises.map(item => ({ type: 'exercise', id: item.id, text: UPSERT_GYM_EXERCISE, values: [item.id, owner,
@@ -222,9 +245,19 @@ export function gymOperations(run, transaction) {
           item.name, item.started_at, item.ended_at, item.template_id, item.notes, item.source, item.external_id,
           item.status, item.updated_at, now, json(item.sets)] })),
       ];
-      if (!items.length) return [];
-      const results = await atomically(items);
-      return items.map((item, index) => ({ type: item.type, id: item.id, outcome: results[index][0].outcome }));
+      const current = { exercises: [], templates: [], workouts: [], sets: [] };
+      if (!items.length) return { outcomes: [], current };
+      const sent = list => [list.map(item => item.id), list.map(item => item.updated_at)];
+      const reads = [
+        { text: CURRENT_GYM_EXERCISES, values: [owner, ...sent(exercises)] },
+        { text: CURRENT_GYM_TEMPLATES, values: [owner, ...sent(templates)] },
+        { text: CURRENT_GYM_WORKOUTS, values: [owner, ...sent(workouts)] },
+        { text: CURRENT_GYM_SETS, values: [owner, ...sent(workouts)] },
+      ];
+      const results = await atomically([...items, ...reads]);
+      [current.exercises, current.templates, current.workouts, current.sets] = results.slice(items.length);
+      return { outcomes: items.map((item, index) => ({ type: item.type, id: item.id, outcome: results[index][0].outcome })),
+        current };
     },
     // One page of changes after `after` ({ xid, seq } as decimal text). All the reads share one
     // snapshot (repeatable read), so the sets match the workouts returned with them. `epoch` is the

@@ -93,7 +93,7 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
     await assert.rejects(gym.sync(ownerA, bad), { status: 422, code: 'invalid_gym_sync' }, JSON.stringify(bad)?.slice(0, 40));
   }
   assert.deepEqual(await gym.sync(ownerA, {}), { accepted: { exercises: [], templates: [], workouts: [] },
-    stale: { exercises: [], templates: [], workouts: [] }, rejected: [], server_time: new Date(gymNow).toISOString() });
+    stale: { exercises: [], templates: [], workouts: [] }, current: { exercises: [], templates: [], workouts: [] }, rejected: [], server_time: new Date(gymNow).toISOString() });
 });
 
 test('idempotency: the same batch twice changes nothing the second time', async () => {

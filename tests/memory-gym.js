@@ -85,7 +85,17 @@ export function memoryGym() {
         }
         outcomes.push({ type: 'workout', id: item.id, outcome });
       }
-      return outcomes;
+      // Stored version of each stale item (same rule as the SQL: this owner's row, not written by this call).
+      const storedStale = (list, type) => {
+        const ids = new Set(outcomes.filter(entry => entry.type === type && entry.outcome === 'stale').map(entry => entry.id));
+        return copy(list.filter(row => ids.has(row.id) && row.owner_id === owner && row.cursor_xid !== String(txid)));
+      };
+      const staleWorkouts = storedStale(workouts, 'workout');
+      const staleIds = new Set(staleWorkouts.map(row => row.id));
+      const current = { exercises: storedStale(exercises, 'exercise'), templates: storedStale(templates, 'template'),
+        workouts: staleWorkouts, sets: copy(sets.filter(row => row.owner_id === owner && row.status === 'active' &&
+          staleIds.has(row.workout_id))) };
+      return { outcomes, current };
     },
     async gymChanges(owner, { after, limit }) {
       const changedWorkouts = page(workouts, owner, after, limit);
