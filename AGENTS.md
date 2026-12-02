@@ -141,10 +141,15 @@ backend (branca `feat/calendar`) està descartada. Desplegat el 2026-11-30 des d
 procedència de les notes i guia d'ús per a Claude amb les regles de comportament aprovades
 (D031). Desplegat el 2026-12-02: entrenador personal amb Garmin en directe (D033,
 `docs/COACH.md`; clau a `GARMIN_API_KEY`, res de Garmin a Neon). App de gimnàs (D034,
-`docs/GYM_APP.md`): fusionada a main amb D033, **no desplegada**; té correccions de revisió
-pendents (vegeu `docs/CURRENT_STATE.md`) i la migració 006 s'ha d'aplicar abans de desplegar. **Següent tasca:**
-que l'usuari provi l'entrenador amb Claude i revisi les regles d'entrenador; avaluació manual de D031. Publicar, pujar secrets, migrar la BD real i fusionar a
-main els executa o els confirma l'usuari.
+`docs/GYM_APP.md`, branca `feat/gym-app`): **implementada i verificada en local (2026-12-02) amb
+les correccions de les revisions, NO desplegada**; les migracions 006 i 007 no estan aplicades a
+Neon, no hi ha cap dada real importada i falta provar-la en un iPhone real. Una segona revisió dels
+canvis d'autenticació està en curs. **Següent tasca:** que l'usuari desplegui l'app seguint
+`docs/DEVELOPMENT.md` (còpia, migracions 006 i 007 **abans** del deploy, build de l'app, proves,
+deploy en una ordre separada, prova a l'iPhone) i després importi l'historial de Hevy; encara
+queden pendents provar l'entrenador amb Claude i l'avaluació manual de D031. Publicar, pujar
+secrets, migrar la BD real, importar dades reals i fusionar a main els executa o els confirma
+l'usuari.
 
 Regles que s'han de mantenir en qualsevol canvi:
 - El rol del Worker no esborra mai files ni en canvia el propietari. L'esborrat definitiu
@@ -157,6 +162,12 @@ Regles que s'han de mantenir en qualsevol canvi:
   retorna mai la clau, el token ni la resposta sencera; qualsevol canvi manté les seves proves.
 - Les regles de comportament de Claude (D031, D033) viuen a `src/guide.js`, a les descripcions de
   `src/mcp.js` i a `skill/`: qualsevol canvi s'ha de fer a les tres llocs i mantenir les proves.
+- La CSP de l'app de gimnàs (`apps/gym/headers/_headers`) i la regla de Fetch Metadata de
+  l'OAuth (`isTopLevelNavigation` a `src/oauth.js`) són **controls de seguretat**: l'app i
+  l'OAuth comparteixen origen (D034). Es revisen com el codi d'OAuth (contra
+  `docs/SECURITY_PRIVACY.md`) i mantenen les seves proves; no s'hi afegeixen excepcions.
+- `workout_data.csv` i qualsevol exportació real (Hevy, Garmin, etc.) són dades personals:
+  estan ignorades per Git i **no entren mai al repositori**, ni a proves ni a documentació.
 - Només es poden desar dades personals reals dins dels límits de D027
   (`docs/SECURITY_PRIVACY.md`): res de contrasenyes, credencials, dades bancàries ni dades
   sensibles de tercers. Les dades de salut i entrenament pròpies sí (D032). Les proves, comprovacions i scripts de verificació

@@ -370,7 +370,7 @@ a `notes`), memòria explícita i el registre d'enviaments del resum. Queda com 
 - Universitat: `courses` i `course_groups` ja existeixen (004, desplegada) i els lliuraments són
   tasques vinculades. Queden fora: professorat com a entitat pròpia, horari estructurat i
   qualificacions.
-- Entrenaments: implementats a [`gym_*`](#entrenaments-de-gimnàs-gym_-006-007-d034); queden fora el pes corporal i la nutrició.
+- Entrenaments: implementats a [`gym_*`](#entrenaments-de-gimnàs-gym_-006007-d034); queden fora el pes corporal i la nutrició.
 - Garmin: `external_activities` i mètriques tipades, amb timestamps i procedència; no definir fins a conèixer els camps realment disponibles.
 
 ## Regles

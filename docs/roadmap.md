@@ -12,6 +12,10 @@ de Claude, i el bloc d'entrenaments és una aplicació pròpia amb l'abast pende
 Claude):** **desplegada** el 2026-11-30 (migració 005 a Neon i Worker publicat, comprovat el
 2026-12-02); **pendent** l'avaluació manual amb Claude web i fusionar a main.
 
+**D033 (Garmin en directe):** desplegada el 2026-12-02. **D034 (app de gimnàs):** implementada i
+verificada en local el 2026-12-02 (`feat/gym-app`), **no desplegada**: falta aplicar les
+migracions 006 i 007, desplegar i provar-la a l'iPhone ([DEVELOPMENT](DEVELOPMENT.md#app-de-gimnàs--d034)).
+
 D023 (OAuth 2.1 amb GitHub per als connectors de Claude) està **desplegada i verificada**
 amb Claude web/app i amb Claude Code: crear en un xat i recuperar en un altre funciona.
 
@@ -32,10 +36,12 @@ funcionalitat d'ús real és l'**entrenador personal**):
 
 1. Fer l'avaluació manual de les 12 frases de D031 (passos a
    [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031)) i validar D027–D028 amb clients reals.
-2. App de gimnàs ([GYM_APP](GYM_APP.md), aprovada el 2026-12-02, en implementació).
+2. **Desplegar l'app de gimnàs** ([GYM_APP](GYM_APP.md); implementada i verificada en local, no
+   desplegada): còpia, migracions 006 i 007, deploy, prova a l'iPhone (mode avió inclòs),
+   Skill actualitzada i, després, importar Hevy. Segona revisió dels canvis d'autenticació: en curs.
 3. Entrenador personal (D033, [COACH](COACH.md)): la part de Garmin en directe està
    **desplegada** des del 2026-12-02 (pendent de provar amb Claude i de revisar les regles);
-   falta unir-hi el gimnàs quan es desplegui. Abast original: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de
+   el gimnàs (tres eines de lectura) hi està integrat al codi però no desplegat. Abast original: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de
    Google Calendar (connector de Claude) + feines amb data de lliurament i el seu procés a
    Jarvis.
 4. Aparcat: resum del matí amb una tasca programada de Claude; decidir després si el Cron
@@ -103,12 +109,15 @@ Estat executable i verificacions a [CURRENT_STATE.md](CURRENT_STATE.md).
 
 ## Fase 4 — Entrenaments
 
-- Aplicació pròpia ràpida (Hevy no té connector): exercicis, rutines, sessions i sèries,
-  a partir de SUPER TRACKER (només gimnàs). **Disseny proposat, pendent d'aprovar:**
-  [GYM_APP](GYM_APP.md).
-- Importació inicial opcional de l'historial Hevy.
-- Progressió i consulta per MCP.
-- Validar ús real al gimnàs i xarxa intermitent.
+- Aplicació pròpia ràpida (Hevy no té connector): exercicis, plantilles, entrenaments i sèries,
+  a partir de SUPER TRACKER (només gimnàs). **Aprovada i implementada** (D034), verificada en
+  local; **no desplegada**. Document principal: [GYM_APP](GYM_APP.md).
+- Importació de l'historial Hevy: **implementada** (`npm run gym:import-hevy`); lectura del
+  fitxer real en memòria verificada; **cap importació real feta**.
+- Progressió i consulta per MCP: **implementades** (tres eines de lectura); no desplegades.
+- **Pendent:** desplegar, validar a l'iPhone real (instal·lació, inici de sessió, mode avió),
+  la importació real i una setmana d'ús real al gimnàs. Més endavant: que Claude proposi
+  plantilles (eina d'escriptura, amb confirmació) i pes corporal/nutrició si es vol.
 
 ## Fase 5 — Garmin i ampliacions
 
