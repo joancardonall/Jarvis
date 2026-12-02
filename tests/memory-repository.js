@@ -1,3 +1,5 @@
+import { memoryGym } from './memory-gym.js';
+
 // Deterministic storage simulator; never presented as PostgreSQL validation.
 export function memoryRepository() {
   const rows = new Map();
@@ -30,11 +32,13 @@ export function memoryRepository() {
     access_hash: tokens.access_hash, access_expires_at: tokens.access_expires_at,
     refresh_hash: tokens.refresh_hash, refresh_expires_at: tokens.refresh_expires_at });
   return {
+    ...memoryGym(),
     rows, grants, tasks, notes, summaries, courses, groups,
     // Mirrors the conditions of the SQL statements in src/repository.js.
     async createGrant(grant) {
       if (grants.some(existing => existing.code_hash === grant.code_hash)) throw new Error('duplicate');
-      grants.push({ ...grant, code_used_at: null, access_hash: null, refresh_hash: null,
+      // Like the column default of migration 006: a connection is 'full' unless the server says otherwise.
+      grants.push({ ...grant, audience: grant.audience ?? 'full', code_used_at: null, access_hash: null, refresh_hash: null,
         previous_refresh_hash: null, superseded_refresh_hash: null, refresh_rotated_at: null, revoked_at: null });
     },
     async findGrantByCode(codeHash) { return grants.find(grant => grant.code_hash === codeHash); },

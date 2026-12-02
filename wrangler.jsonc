@@ -8,6 +8,17 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": false },
+  // Gym app (decision G1): the built PWA (`npm run gym:build`) is published as static assets and seen at /gym/.
+  // The build writes only apps/gym/dist/gym/** and apps/gym/dist/_headers (security headers, read by Cloudflare
+  // and never published itself). run_worker_first keeps every path outside /gym/ going to the Worker first, so a
+  // stray file in dist/ can never shadow /oauth, /mcp, /api or /.well-known. No single-page-application fallback:
+  // an unknown path under /gym/ reaches the Worker, which answers 404.
+  "assets": {
+    "directory": "./apps/gym/dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    "run_worker_first": ["/*", "!/gym", "!/gym/*"]
+  },
   // Public numeric id of the only GitHub account allowed to log in (not a secret).
   // The username is deliberately not used: it can be renamed and reused by someone else.
   "vars": { "GITHUB_ALLOWED_USER_ID": "209090554" },

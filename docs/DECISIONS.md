@@ -546,3 +546,23 @@ n'hi ha prou); intervals.icu com a pont (un servei intermedi innecessari).
 les dades de salut viatgen al client d'IA quan es consulten (ja acceptat a D032); sense training
 readiness ni training status (l'API no els dona); cal renovar la clau abans que caduqui; les
 regles d'entrenador les ha redactat l'agent i queden **pendents de la revisió de l'usuari**.
+
+## D034 — App de gimnàs pròpia servida pel Worker — 2026-12-02
+
+**Decisió (aprovada per l'usuari el 2026-12-02):** app mòbil pròpia per registrar entrenaments,
+a partir de SUPER TRACKER (amb permís del seu autor), perquè Hevy no té connector per a Claude
+(D030). Document principal i contracte: [GYM_APP](GYM_APP.md). S'aproven les seves decisions
+**G1** (l'app viu a `apps/gym/` i la serveix el mateix Worker a `/gym/`), **G2** (excepció de
+tecnologia només per a l'app: React, TypeScript, Tailwind, Dexie, vite-plugin-pwa), **G3**
+(sense cobertura primer, cua d'enviaments, Jarvis font de veritat, res s'esborra), **G4** (tokens
+de l'app limitats a `/api/v1/gym/*`, columna `audience` a `oauth_grants`) i **G7** (eines
+d'entrenador de només lectura). **No s'apliquen G5** (la interfície es queda en anglès) **ni G6**
+(la importació de Hevy és una ordre del desenvolupador, `npm run gym:import-hevy`, a partir del
+CSV exportat, que no entra mai a Git).
+**Alternatives descartades:** les de la taula de decisions de GYM_APP; servir l'app des d'un
+domini diferent del de l'inici de sessió (ho va proposar la revisió de seguretat: tancaria del
+tot el risc d'un script dins de l'app que condueixi el consentiment, però obliga a obrir CORS i
+a dos desplegaments).
+**Conseqüències:** migració 006 (taules `gym_*`); 26 eines MCP amb D033; la política de
+seguretat de continguts (CSP) de l'app passa a ser un control de seguretat, no només higiene; cal
+construir l'app (`npm run gym:build`) abans de desplegar; còpia format 5.

@@ -140,8 +140,9 @@ backend (branca `feat/calendar`) està descartada. Desplegat el 2026-11-30 des d
 `feat/working-memory` (no fusionada a main): estat actual del projecte, registre de sessions,
 procedència de les notes i guia d'ús per a Claude amb les regles de comportament aprovades
 (D031). Desplegat el 2026-12-02: entrenador personal amb Garmin en directe (D033,
-`docs/COACH.md`; clau a `GARMIN_API_KEY`, res de Garmin a Neon). En curs: app de gimnàs
-(`docs/GYM_APP.md`, aprovada), que ha d'incorporar D033 abans de desplegar. **Següent tasca:**
+`docs/COACH.md`; clau a `GARMIN_API_KEY`, res de Garmin a Neon). App de gimnàs (D034,
+`docs/GYM_APP.md`): fusionada a main amb D033, **no desplegada**; té correccions de revisió
+pendents (vegeu `docs/CURRENT_STATE.md`) i la migració 006 s'ha d'aplicar abans de desplegar. **Següent tasca:**
 que l'usuari provi l'entrenador amb Claude i revisi les regles d'entrenador; avaluació manual de D031. Publicar, pujar secrets, migrar la BD real i fusionar a
 main els executa o els confirma l'usuari.
 

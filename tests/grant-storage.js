@@ -90,6 +90,19 @@ export async function exerciseGrantStorage(storage, owner) {
   assert.equal(await storage.rotateRefresh(step('45', 0).refresh_hash, hash('c'), step('89', 501), at(501), at(441)), true);
   assert.ok(await storage.findGrantByAccess(step('89', 0).access_hash, at(502)));
 
+  // Audience (decision G4): 'full' unless the server creates the connection as 'gym'; renewals
+  // update the same row, so the audience never changes.
+  assert.equal((await storage.findGrantByAccess(step('89', 0).access_hash, at(502))).audience, 'full');
+  const gym = { ...grant, id: crypto.randomUUID(), code_hash: hash('2'), audience: 'gym' };
+  await storage.createGrant(gym);
+  const gymSet = (letter, from) => ({ ...set('00', from), access_hash: letter.repeat(61) + 'ccc', refresh_hash: letter.repeat(61) + 'ddd' });
+  assert.equal(await storage.redeemCode(gym.code_hash, gymSet('1', 10), at(10)), true);
+  assert.equal((await storage.findGrantByAccess(gymSet('1', 0).access_hash, at(11))).audience, 'gym');
+  assert.equal(await storage.rotateRefresh(gymSet('1', 0).refresh_hash, hash('c'), gymSet('2', 100), at(100), at(40)), true);
+  assert.equal((await storage.findGrantByAccess(gymSet('2', 0).access_hash, at(101))).audience, 'gym');
+  assert.equal(await storage.rotateRefresh(gymSet('1', 0).refresh_hash, hash('c'), gymSet('3', 110), at(110), at(50)), true);
+  assert.equal((await storage.findGrantByAccess(gymSet('3', 0).access_hash, at(111))).audience, 'gym');
+
   // Kept last: a constraint error aborts the surrounding transaction when one is in use.
   await assert.rejects(storage.createGrant({ ...grant, id: crypto.randomUUID() })); // duplicate code hash
 }

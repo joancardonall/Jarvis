@@ -90,7 +90,7 @@ arriben a la resposta d'`initialize`); **no desplegat i no verificat amb cap cli
 No sabem encara si Claude web/app i Claude Code passen les `instructions` al model ni com les
 resumeixen. Per això la guia va en tres capes, que diuen el mateix:
 
-1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 3.200 caràcters (abans
+1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 3.500 caràcters (3.200 amb la secció COACH; la de gimnàs el porta a uns 3.450; abans
    2.500; la secció COACH de D033 l'ha allargat) que el
    servidor MCP envia en connectar. El client decideix si el mostra al model.
 2. **Descripcions de les eines:** totes comencen per «Use when…», «Use FIRST…» o «Use only
