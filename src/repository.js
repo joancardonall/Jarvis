@@ -1,5 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import { domainOperations } from './domain-repository.js';
+import { gymOperations } from './gym-repository.js';
 
 // Shared parameterized SQL is also exercised against real PostgreSQL in integration tests.
 export const CREATE_PROJECT = `
@@ -85,9 +86,16 @@ export function neonRepository(url) {
   if (!url || !url.startsWith('postgres')) throw new Error('Database not configured');
   const sql = neon(url);
   const query = (text, values) => sql.query(text, values, { fetchOptions: { signal: AbortSignal.timeout(10000) } });
+  // Neon's HTTP transactions are non-interactive: the statements are sent together and run in
+  // one database transaction, in order. Reads use one snapshot (repeatable read).
+  const transaction = (statements, { readOnly = false } = {}) => sql.transaction(
+    statements.map(({ text, values }) => sql.query(text, values)),
+    { isolationLevel: readOnly ? 'RepeatableRead' : 'ReadCommitted', readOnly,
+      fetchOptions: { signal: AbortSignal.timeout(10000) } });
   return {
     ...grantOperations(query),
     ...domainOperations(query),
+    ...gymOperations(query, transaction),
     async create(data) {
       // The conflict path locks the existing row and returns its original fingerprint.
       // All persisted creation state lives in this row: no partial second record is possible.
