@@ -4,6 +4,8 @@
 import { db } from '../db/db'
 import type { ID, OutboxEntry, OutboxType } from '../db/schema'
 
+// "Try again" on refused items and the automatic repair of a missing exercise live in ./rejections.ts.
+
 export const outboxKey = (type: OutboxType, id: ID) => `${type}:${id}`
 
 /**
@@ -29,15 +31,6 @@ export async function markRejected(key: string, rev: number, reason: string): Pr
   await db.transaction('rw', db.outbox, async () => {
     const current = await db.outbox.get(key)
     if (current && current.rev === rev) await db.outbox.put({ ...current, state: 'rejected', reason })
-  })
-}
-
-/** The user asked to try rejected items again. */
-export async function retryRejected(): Promise<number> {
-  return db.transaction('rw', db.outbox, async () => {
-    const rejected = await db.outbox.where('state').equals('rejected').toArray()
-    await db.outbox.bulkPut(rejected.map((e): OutboxEntry => ({ ...e, state: 'pending', reason: undefined, rev: e.rev + 1 })))
-    return rejected.length
   })
 }
 

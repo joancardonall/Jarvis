@@ -14,6 +14,7 @@ import type {
   Workout,
   WorkoutSet,
 } from '../db/schema'
+import { MAX_WIRE_INSTANT, clampInstant } from './clock'
 
 // ---------- Limits (POST /api/v1/gym/sync and GET /api/v1/gym/changes) ----------
 
@@ -280,6 +281,10 @@ export function parseChangesPage(v: unknown): ChangesPage | null {
 }
 
 // ---------- Local → wire ----------
+//
+// Every instant goes through `clampInstant`: a phone clock set to a date outside 1990–2100 would otherwise produce
+// an item the server refuses for ever. Only instants are adjusted here; weights, reps and seconds are sent exactly
+// as stored (the app keeps them within the server ranges when they are typed, see SET_LIMITS).
 
 export function exerciseToWire(e: Exercise): WireExercise {
   return {
@@ -290,7 +295,7 @@ export function exerciseToWire(e: Exercise): WireExercise {
     secondary_muscles: e.secondaryMuscles ? [...e.secondaryMuscles] : null,
     rest_seconds: e.restSeconds,
     status: e.status,
-    updated_at: toInstant(e.updatedAt),
+    updated_at: toInstant(clampInstant(e.updatedAt)),
   }
 }
 
@@ -301,11 +306,23 @@ export function templateToWire(t: Template): WireTemplate {
     folder: t.folder ?? null,
     exercises: t.exercises.map((x) => ({ exercise_id: x.exerciseId, sets: x.sets, rest_seconds: x.restSeconds ?? null })),
     status: t.status,
-    updated_at: toInstant(t.updatedAt),
+    updated_at: toInstant(clampInstant(t.updatedAt)),
   }
 }
 
-export function setToWire(s: WorkoutSet): WireSet {
+/** Earliest and latest completion time a set of a workout may have: its start and its end. */
+export interface CompletionBounds {
+  from: number
+  to: number
+}
+
+/**
+ * One set. `completed_at` is set only for a done set (for the server and the shared calculations that is what
+ * makes a set count). With `bounds`, the completion time is kept within the workout's start and end.
+ */
+export function setToWire(s: WorkoutSet, bounds?: CompletionBounds): WireSet {
+  const done = s.done && s.completedAt !== undefined
+  const completedAt = done ? clampInstant(s.completedAt!) : undefined
   return {
     id: s.id,
     exercise_id: s.exerciseId,
@@ -317,31 +334,44 @@ export function setToWire(s: WorkoutSet): WireSet {
     seconds: s.seconds ?? null,
     rpe: s.rpe ?? null,
     notes: s.notes ?? null,
-    completed_at: s.completedAt === undefined ? null : toInstant(s.completedAt),
+    completed_at:
+      completedAt === undefined ? null : toInstant(bounds ? Math.min(bounds.to, Math.max(bounds.from, completedAt)) : completedAt),
   }
 }
 
+/** A set row carries at least one value (weight, reps or seconds). */
+export const hasAnyValue = (s: Pick<WorkoutSet, 'weight' | 'reps' | 'seconds'>): boolean =>
+  s.weight !== undefined || s.reps !== undefined || s.seconds !== undefined
+
 /**
- * A finished (or discarded) workout with all its sets. The in-progress workout is never uploaded, so `active`
- * returns null. Only completed sets are part of a finished workout.
+ * A finished (or discarded) workout with its sets. The in-progress workout is never uploaded, so `active` returns
+ * null. Done sets go with their completion time; a not-done row that holds values (e.g. one another client sent
+ * without `completed_at`) goes with `completed_at: null`, so it is kept but never counted; an empty row is a
+ * local placeholder of the editor and is not sent.
+ *
+ * The server refuses a workout that ends before it starts (it happens when the clock is corrected backwards during
+ * a session), so the end sent is never before the start, and every completion time lies between the two.
  */
 export function workoutToWire(w: Workout, sets: WorkoutSet[]): WireWorkout | null {
   if (w.status === 'active') return null
+  const startedAt = clampInstant(w.startedAt)
+  const endedAt = w.endedAt === undefined ? undefined : Math.max(startedAt, clampInstant(w.endedAt))
+  const bounds: CompletionBounds = { from: startedAt, to: endedAt ?? MAX_WIRE_INSTANT }
   return {
     id: w.id,
     name: w.name,
-    started_at: toInstant(w.startedAt),
-    ended_at: w.endedAt === undefined ? null : toInstant(w.endedAt),
+    started_at: toInstant(startedAt),
+    ended_at: endedAt === undefined ? null : toInstant(endedAt),
     template_id: w.templateId ?? null,
     notes: w.notes ?? null,
     source: w.source,
     external_id: w.externalId ?? null,
     status: w.status,
-    updated_at: toInstant(w.updatedAt),
+    updated_at: toInstant(clampInstant(w.updatedAt)),
     sets: sets
-      .filter((s) => s.workoutId === w.id && s.done)
+      .filter((s) => s.workoutId === w.id && (s.done || hasAnyValue(s)))
       .sort((a, b) => a.exerciseOrder - b.exerciseOrder || a.setNumber - b.setNumber)
-      .map(setToWire),
+      .map((s) => setToWire(s, bounds)),
   }
 }
 
@@ -399,7 +429,8 @@ export function workoutFromWire(w: WireWorkout): { workout: Workout; sets: Worko
       seconds: optional(s.seconds),
       rpe: optional(s.rpe),
       notes: optional(s.notes),
-      done: true,
+      // Done means completed for the server (`completed_at` set): a set without it is kept but never counted.
+      done: s.completed_at !== null,
       completedAt: s.completed_at === null ? undefined : parseInstant(s.completed_at),
     })),
   }

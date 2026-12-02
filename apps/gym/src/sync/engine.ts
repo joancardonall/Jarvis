@@ -8,6 +8,7 @@ import { db } from '../db/db'
 import { META_LAST_SYNC, META_SYNC_CURSOR, type OutboxEntry } from '../db/schema'
 import { planBatches, type BatchItem } from './batch'
 import { acknowledge, markRejected, outboxKey, pendingEntries } from './outbox'
+import { handleRejection } from './rejections'
 import {
   CHANGES_PAGE_LIMIT,
   exerciseFromWire,
@@ -109,7 +110,7 @@ export async function flushOutbox(): Promise<SyncOutcome> {
       }
       for (const r of result.rejected) {
         const item = byKey.get(outboxKey(r.type as WireItemType, r.id))
-        if (item) await markRejected(item.key, item.rev, r.reason)
+        if (item) await handleRejection(item, r.reason)
       }
       // Items the server did not mention stay pending and are sent again next time (idempotent by id).
       continue
