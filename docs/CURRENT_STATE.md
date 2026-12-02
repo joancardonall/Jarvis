@@ -41,6 +41,23 @@ D030) i les feines amb data de lliurament i el seu procés, guardades a Jarvis. 
 definir i aprovar**; l'accés a Garmin no està verificat (cal comprovar si hi ha connector abans de
 res, D030). El resum del matí queda **aparcat**.
 
+**Experiment Garmin (2026-12-02), verificat amb el compte real de l'usuari:** la **Garmin Personal
+API** oficial funciona des d'Espanya. L'usuari va crear la clau a Garmin Connect i la va desar a
+`.env.garmin` (ignorat per Git, permisos 0600). Un script de prova de només lectura, fora del
+repositori i sense dependències (adreces del client oficial `garmin/connect-personal-api-python`),
+va obtenir:
+- Bescanvi de clau per token: HTTP 200; token JWT de 24 h amb permisos només de lectura
+  (fitness, wellness, nutrition, user).
+- Dades disponibles: HRV nocturn amb estat i línia base, son amb fases i puntuació, resum diari
+  (freqüència cardíaca en repòs, estrès, Body Battery, respiració, SpO2), Body Battery i estrès
+  per dies, i activitats amb FC, zones, efecte d'entrenament i càrrega.
+- Historial: l'API respon com a mínim fins a un any enrere; abans de la tardor de 2025 no hi ha
+  dades (probablement perquè el rellotge és d'aleshores, no verificat).
+- No vistos: training readiness, training status i sèries de força (vindran de l'app de gimnàs).
+
+Cap dada de Garmin s'ha desat a Jarvis. **Pendent de decidir:** com entren a Jarvis (D033, excepció
+a D030 perquè ja hi ha connectors de tercers).
+
 ## Memòria de treball (D030–D031) — desplegat el 2026-11-30; avaluació manual pendent
 
 **D030 (aprovada el 2026-11-30):** el que pot fer un connector de Claude es fa amb el
