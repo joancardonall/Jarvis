@@ -124,6 +124,21 @@ export const UPSERT_GYM_WORKOUT = `
   SELECT CASE WHEN outcome = 'accepted' AND NOT EXISTS (SELECT 1 FROM saved) THEN 'stale' ELSE outcome END AS outcome
   FROM decision`;
 
+// Runs FIRST in a sync batch that carries workouts with an external_id. The workout statement
+// checks external_id_conflict on its own snapshot, so two requests saving different workout ids
+// with the same (owner, external_id) at the same time would both pass the check and one would hit
+// the unique index (gym_workouts_owner_external): the error would abort its whole batch and the
+// phone would retry the identical batch for ever. One transaction-scoped advisory lock per
+// (owner, external_id), taken before any workout statement (whose snapshot is taken later),
+// serialises those writers: the second one waits, then sees the first one's row and reports
+// external_id_conflict for that item only. Locks are taken in a fixed order (no deadlock between
+// two batches) and released at commit or rollback. Every writer of gym_workouts goes through this
+// path (the Worker and the Hevy import). $1 owner, $2 sorted distinct external ids.
+export const LOCK_GYM_EXTERNAL_IDS = `
+  SELECT count(pg_advisory_xact_lock(lock_key)) AS locked FROM (
+    SELECT DISTINCT hashtextextended('jarvis_gym_external_id:' || $1::text || ':' || value, 0) AS lock_key
+    FROM unnest($2::text[]) AS value ORDER BY lock_key) AS keys`;
+
 // Public columns of each table, plus the receive marker as text (xid8 and bigint do not fit in a
 // JavaScript number; they are only compared and copied into the cursor). The aliases differ from
 // the column names on purpose: ORDER BY would otherwise sort by the text form ("10" < "9").
@@ -254,7 +269,9 @@ export function gymOperations(run, transaction) {
         { text: CURRENT_GYM_WORKOUTS, values: [owner, ...sent(workouts)] },
         { text: CURRENT_GYM_SETS, values: [owner, ...sent(workouts)] },
       ];
-      const results = await atomically([...items, ...reads]);
+      const externalIds = [...new Set(workouts.map(item => item.external_id).filter(value => value !== null))].sort();
+      const locks = externalIds.length ? [{ text: LOCK_GYM_EXTERNAL_IDS, values: [owner, externalIds] }] : [];
+      const results = (await atomically([...locks, ...items, ...reads])).slice(locks.length);
       [current.exercises, current.templates, current.workouts, current.sets] = results.slice(items.length);
       return { outcomes: items.map((item, index) => ({ type: item.type, id: item.id, outcome: results[index][0].outcome })),
         current };

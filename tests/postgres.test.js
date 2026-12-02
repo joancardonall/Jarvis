@@ -7,7 +7,7 @@ import { domainOperations } from '../src/domain-repository.js';
 import { exerciseDomainStorage } from './domain-storage.js';
 import { setup, ownerA, ownerB } from './helpers.js';
 import { exerciseGrantStorage } from './grant-storage.js';
-import { gymOperations, UPSERT_GYM_EXERCISE } from '../src/gym-repository.js';
+import { gymOperations, LOCK_GYM_EXTERNAL_IDS, UPSERT_GYM_EXERCISE, UPSERT_GYM_WORKOUT } from '../src/gym-repository.js';
 import { createGymService, decodeCursor, encodeCursor } from '../src/gym.js';
 import { allChanges, at, exercise, exerciseGymStorage, gymNow, pgTransaction, set, workout } from './gym-storage.js';
 
@@ -270,6 +270,39 @@ test('real PostgreSQL: migration 006 on existing data; gym sync follows the shar
     assert.equal((await pool.query('SELECT notes FROM gym_sets WHERE workout_id = $1', [healthy.id])).rows[0].notes, 'Whole emoji \u{1F4AA}');
     // What the validation now prevents: the same note reaching the jsonb parameter fails the statement.
     await assert.rejects(pool.query("SELECT $1::jsonb", [JSON.stringify([{ notes: 'Half an emoji \ud83d' }])]));
+
+    // Two requests store different workout ids with the same external_id at the same time. Without
+    // coordination both pass the external_id check (each on its own snapshot) and the second one hits
+    // the unique index: 23505 aborted its whole batch, which the phone retried for ever. With the
+    // advisory lock the second request waits, then reports external_id_conflict for that item alone
+    // and stores the rest of its batch.
+    const sharedExternal = 'hevy:2030-01-25T10:00:00Z';
+    const firstImport = workout([set(bench.id)], { started_at: at(25), ended_at: at(25, 11), updated_at: at(25, 11), source: 'hevy',
+      external_id: sharedExternal });
+    const secondImport = { ...firstImport, id: crypto.randomUUID(), sets: [set(bench.id)] };
+    const bystander = exercise({ name: 'Synthetic bystander', updated_at: at(25) });
+    const holder = await pool.connect();
+    try {
+      // The first request, exactly as syncGym sends it, still open.
+      await holder.query('BEGIN');
+      await holder.query(LOCK_GYM_EXTERNAL_IDS, [ownerA, [sharedExternal]]);
+      await holder.query(UPSERT_GYM_WORKOUT, [firstImport.id, ownerA, firstImport.name, firstImport.started_at, firstImport.ended_at,
+        null, null, 'hevy', sharedExternal, 'done', firstImport.updated_at, new Date(gymNow).toISOString(), JSON.stringify(firstImport.sets)]);
+      const racing = gym.sync(ownerA, { exercises: [bystander], workouts: [secondImport] });
+      racing.catch(() => {}); // awaited below
+      // Wait until the second request is really blocked behind the first one.
+      let blocked = false;
+      for (let attempt = 0; attempt < 100 && !blocked; attempt++) {
+        blocked = (await admin.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")).rowCount > 0;
+        if (!blocked) await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.ok(blocked, 'the second request waits for the first one');
+      await holder.query('COMMIT');
+      const raced = await racing;
+      assert.deepEqual(raced.accepted.exercises, [bystander.id]);
+      assert.deepEqual(raced.rejected, [{ type: 'workout', id: secondImport.id, reason: 'external_id_conflict' }]);
+    } finally { holder.release(); }
+    assert.equal((await pool.query('SELECT count(*) FROM gym_workouts WHERE external_id = $1', [sharedExternal])).rows[0].count, '1');
 
     // The cursor never skips a row: while an older transaction is still open, rows committed by a
     // newer one are held back; once the older one commits, both appear, in order.
