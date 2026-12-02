@@ -147,7 +147,7 @@ Neon, no hi ha cap dada real importada i falta provar-la en un iPhone real. La s
 canvis d'autenticació no ha trobat res que bloquegi (un risc residual documentat). **Següent tasca:** que l'usuari desplegui l'app seguint
 `docs/DEVELOPMENT.md` (còpia, migracions 006 i 007 **abans** del deploy, build de l'app, proves,
 deploy en una ordre separada, prova a l'iPhone) i després importi l'historial de Hevy; encara
-queden pendents provar l'entrenador amb Claude i l'avaluació manual de D031. Publicar, pujar
+l'entrenador amb Garmin ja està verificat amb Claude (2026-12-02); queda l'avaluació manual de D031. Publicar, pujar
 secrets, migrar la BD real, importar dades reals i fusionar a main els executa o els confirma
 l'usuari.
 
