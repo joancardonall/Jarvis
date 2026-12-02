@@ -27,7 +27,7 @@ test('a new conversation can find, resume and change a project without knowing a
   const first = await api.connect();
   let bikeId;
   try {
-    assert.equal((await first.listTools()).tools.length, 23);
+    assert.equal((await first.listTools()).tools.length, 26);
     const bike = await call(first, 'create_project', { name: 'Muntar la bici', description: 'Comparar rodes i transmissió' });
     bikeId = bike.id;
     assert.equal(bike.priority, 'normal');
@@ -316,6 +316,48 @@ test('export returns everything about the owner, and only about the owner', asyn
   const client = await api.connect();
   try { assert.equal((await call(client, 'export_data')).notes[0].content, 'Oblidada'); }
   finally { await client.close(); }
+  assert.deepEqual(exported.truncated_tables, []);
+});
+
+test('export includes the gym data, discarded and archived too, and names every capped list', async () => {
+  const { exercise, set, workout, template, at } = await import('./gym-storage.js');
+  const repository = memoryRepository();
+  const clock = () => Date.UTC(2030, 5, 1);
+  const services = createServices(repository, clock);
+  const press = exercise({ status: 'archived' });
+  const push = template(press.id);
+  const kept = set(press.id, { weight_kg: 2.26796, rpe: 7.5 });
+  const removed = set(press.id, { set_number: 2 });
+  const done = workout([kept, removed], { template_id: push.id });
+  const dropped = workout([set(press.id)], { started_at: at(3), ended_at: at(3, 11), updated_at: at(3, 11), status: 'discarded' });
+  await services.gym.sync(ownerA, { exercises: [press], templates: [push], workouts: [done, dropped] });
+  await services.gym.sync(ownerA, { workouts: [{ ...done, sets: [kept], updated_at: at(2, 12) }] });
+  await services.gym.sync(ownerB, { exercises: [exercise({ name: 'Foreign exercise' })] });
+
+  const exported = await services.exportData(ownerA);
+  assert.deepEqual([exported.truncated, exported.truncated_tables], [false, []]);
+  assert.deepEqual([exported.gym_exercises.length, exported.gym_templates.length, exported.gym_workouts.length, exported.gym_sets.length],
+    [1, 1, 2, 3]);
+  assert.equal(exported.gym_exercises[0].status, 'archived');
+  assert.deepEqual(exported.gym_workouts.map(item => [item.id, item.status]), [[done.id, 'done'], [dropped.id, 'discarded']]);
+  assert.equal('sets' in exported.gym_workouts[0], false);
+  // Sets are flat, oldest workout first, with their workout and status (removed ones included).
+  assert.deepEqual(exported.gym_sets.map(item => [item.workout_id, item.id, item.status]),
+    [[done.id, kept.id, 'active'], [done.id, removed.id, 'discarded'], [dropped.id, dropped.sets[0].id, 'active']]);
+  assert.deepEqual([exported.gym_sets[0].weight_kg, exported.gym_sets[0].rpe], [2.26796, 7.5]);
+  assert.equal(JSON.stringify(exported).includes('Foreign'), false);
+  assert.equal(JSON.stringify(exported).includes('owner_id'), false);
+  assert.equal((await services.exportData(ownerB)).gym_exercises.length, 1);
+  await assert.rejects(repository.exportGymTable(ownerA, 'oauth_grants', 10));
+
+  // Over the cap: the list is cut and named, so a partial export is never taken for a full one.
+  const many = { ...repository, async exportGymTable(owner, table, limit) {
+    if (table !== 'gym_sets') return repository.exportGymTable(owner, table, limit);
+    const row = repository.gymRows.sets[0];
+    return Array.from({ length: limit }, (_, index) => ({ ...row, id: crypto.randomUUID(), set_number: index % 1000 }));
+  } };
+  const capped = await createServices(many, clock).exportData(ownerA);
+  assert.deepEqual([capped.truncated, capped.truncated_tables, capped.gym_sets.length], [true, ['gym_sets'], 20000]);
 });
 
 test('daily summary: Madrid calendar day, due buckets and transparent follow-up rules', async () => {

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { MUSCLES as GYM_MUSCLES, EXERCISE_KINDS as GYM_EXERCISE_KINDS, SET_KINDS as GYM_SET_KINDS } from '../src/gym.js';
 
 const checksum = value => createHash('sha256').update(value).digest('hex');
 export async function migrationDefinition() {
@@ -11,7 +12,7 @@ export async function migrationDefinition() {
 // Migrations applied after version 001, in order.
 const LATER_MIGRATIONS = [{ version: '002', file: '002_oauth_grants.sql' },
   { version: '003', file: '003_tasks_notes_summary.sql' }, { version: '004', file: '004_courses.sql' },
-  { version: '005', file: '005_working_memory.sql' }];
+  { version: '005', file: '005_working_memory.sql' }, { version: '006', file: '006_gym.sql' }];
 const withoutTransaction = sql => sql.replace(/^BEGIN;\s*/, '').replace(/COMMIT;\s*$/, '');
 
 export async function laterMigrations() {
@@ -64,7 +65,13 @@ async function applyMigrations(client) {
 export const RUNTIME_GRANTS = [
   `GRANT SELECT, INSERT, UPDATE (idempotency_key, name, description, status, priority, review_at,
      snoozed_until, updated_at, last_activity_at, current_state, current_state_updated_at) ON public.projects TO jarvis_runtime`,
-  'GRANT SELECT, INSERT, UPDATE ON public.oauth_grants TO jarvis_runtime',
+  // OAuth grants: only the columns the token flow changes. owner_id, the redirect and the audience
+  // (G4: 'gym' tokens are limited to the gym routes) are fixed when the connection is created, so
+  // not even a bug in the Worker could widen a gym connection to full access. Revoking the
+  // table-level privilege first also removes the broad grant applied before migration 006.
+  'REVOKE UPDATE ON public.oauth_grants FROM jarvis_runtime',
+  `GRANT SELECT, INSERT, UPDATE (code_used_at, access_hash, access_expires_at, refresh_hash, refresh_expires_at,
+     previous_refresh_hash, superseded_refresh_hash, refresh_rotated_at, revoked_at) ON public.oauth_grants TO jarvis_runtime`,
   `GRANT SELECT, INSERT, UPDATE (idempotency_key, title, notes, status, priority, due_date, project_id,
      course_id, completed_at, updated_at) ON public.tasks TO jarvis_runtime`,
   `GRANT SELECT, INSERT, UPDATE (idempotency_key, content, kind, status, updated_at, source_type, source_ref,
@@ -72,7 +79,68 @@ export const RUNTIME_GRANTS = [
   'GRANT SELECT, INSERT, UPDATE (status, attempts, updated_at) ON public.summary_runs TO jarvis_runtime',
   'GRANT SELECT, INSERT, UPDATE (idempotency_key, name, code, term, notes, status, updated_at) ON public.courses TO jarvis_runtime',
   'GRANT SELECT, INSERT, UPDATE (teacher, schedule, location, status, updated_at) ON public.course_groups TO jarvis_runtime',
+  // Gym (006). The receive marker columns change on every accepted version; ids, owner_id and the
+  // workout of a set never change.
+  'GRANT USAGE ON SEQUENCE public.gym_receive_seq TO jarvis_runtime',
+  `GRANT SELECT, INSERT, UPDATE (name, kind, muscle_group, secondary_muscles, rest_seconds, status, updated_at,
+     received_at, received_xid, received_seq) ON public.gym_exercises TO jarvis_runtime`,
+  `GRANT SELECT, INSERT, UPDATE (name, folder, exercises, status, updated_at, received_at, received_xid,
+     received_seq) ON public.gym_templates TO jarvis_runtime`,
+  `GRANT SELECT, INSERT, UPDATE (name, started_at, ended_at, template_id, notes, source, external_id, status,
+     updated_at, received_at, received_xid, received_seq) ON public.gym_workouts TO jarvis_runtime`,
+  `GRANT SELECT, INSERT, UPDATE (exercise_id, exercise_order, set_number, kind, weight_kg, reps, seconds, rpe, notes,
+     completed_at, status, received_at) ON public.gym_sets TO jarvis_runtime`,
 ];
+// What `npm run db:verify` checks while connected AS the runtime role: every value must be true.
+// Exported so the operations test runs exactly the same query against a real cluster.
+export const RUNTIME_PRIVILEGE_CHECK = `SELECT
+    NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls AS limited,
+    NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = (SELECT oid FROM pg_roles WHERE rolname=current_user)) AS no_memberships,
+    has_table_privilege(current_user, 'public.projects','SELECT') AS can_read,
+    has_table_privilege(current_user, 'public.projects','INSERT') AS can_insert,
+    has_column_privilege(current_user,'public.projects','idempotency_key','UPDATE') AS can_replay,
+    NOT has_table_privilege(current_user,'public.projects','DELETE') AS no_delete,
+    has_column_privilege(current_user,'public.projects','status','UPDATE') AS can_edit_project,
+    NOT has_column_privilege(current_user,'public.projects','owner_id','UPDATE') AS project_owner_fixed,
+    has_table_privilege(current_user,'public.tasks','SELECT, INSERT') AS can_use_tasks,
+    has_column_privilege(current_user,'public.tasks','status','UPDATE') AS can_edit_task,
+    NOT has_column_privilege(current_user,'public.tasks','owner_id','UPDATE') AS task_owner_fixed,
+    has_table_privilege(current_user,'public.notes','SELECT, INSERT') AS can_use_notes,
+    NOT has_column_privilege(current_user,'public.notes','owner_id','UPDATE') AS note_owner_fixed,
+    has_table_privilege(current_user,'public.summary_runs','SELECT, INSERT') AS can_use_ledger,
+    NOT has_table_privilege(current_user,'public.tasks','DELETE') AS no_task_delete,
+    NOT has_table_privilege(current_user,'public.notes','DELETE') AS no_note_delete,
+    has_table_privilege(current_user,'public.courses','SELECT, INSERT') AS can_use_courses,
+    has_table_privilege(current_user,'public.course_groups','SELECT, INSERT') AS can_use_groups,
+    has_column_privilege(current_user,'public.tasks','course_id','UPDATE') AS can_link_course,
+    NOT has_column_privilege(current_user,'public.courses','owner_id','UPDATE') AS course_owner_fixed,
+    NOT has_table_privilege(current_user,'public.courses','DELETE') AS no_course_delete,
+    has_column_privilege(current_user,'public.projects','current_state','UPDATE') AS can_set_current_state,
+    has_column_privilege(current_user,'public.notes','source_ref','UPDATE') AS can_set_provenance,
+    NOT has_column_privilege(current_user,'public.notes','owner_id','UPDATE') AS note_owner_still_fixed,
+    has_table_privilege(current_user, 'public.oauth_grants','SELECT, INSERT') AS can_use_grants,
+    has_column_privilege(current_user,'public.oauth_grants','refresh_hash','UPDATE') AS can_rotate_tokens,
+    NOT has_column_privilege(current_user,'public.oauth_grants','audience','UPDATE') AS grant_audience_fixed,
+    NOT has_column_privilege(current_user,'public.oauth_grants','owner_id','UPDATE') AS grant_owner_fixed,
+    has_table_privilege(current_user,'public.gym_exercises','SELECT, INSERT') AS can_use_gym_exercises,
+    has_table_privilege(current_user,'public.gym_templates','SELECT, INSERT') AS can_use_gym_templates,
+    has_table_privilege(current_user,'public.gym_workouts','SELECT, INSERT') AS can_use_gym_workouts,
+    has_table_privilege(current_user,'public.gym_sets','SELECT, INSERT') AS can_use_gym_sets,
+    has_column_privilege(current_user,'public.gym_sets','status','UPDATE') AS can_discard_gym_sets,
+    has_sequence_privilege(current_user,'public.gym_receive_seq','USAGE') AS can_mark_gym_receipt,
+    NOT has_column_privilege(current_user,'public.gym_workouts','owner_id','UPDATE') AS gym_workout_owner_fixed,
+    NOT has_column_privilege(current_user,'public.gym_sets','owner_id','UPDATE') AS gym_set_owner_fixed,
+    NOT has_column_privilege(current_user,'public.gym_sets','workout_id','UPDATE') AS gym_set_workout_fixed,
+    NOT has_column_privilege(current_user,'public.gym_exercises','owner_id','UPDATE') AS gym_exercise_owner_fixed,
+    NOT has_column_privilege(current_user,'public.gym_templates','owner_id','UPDATE') AS gym_template_owner_fixed,
+    NOT has_table_privilege(current_user,'public.gym_workouts','DELETE') AS no_gym_workout_delete,
+    NOT has_table_privilege(current_user,'public.gym_sets','DELETE') AS no_gym_set_delete,
+    NOT has_table_privilege(current_user,'public.gym_exercises','DELETE') AS no_gym_exercise_delete,
+    NOT has_table_privilege(current_user,'public.gym_templates','DELETE') AS no_gym_template_delete,
+    NOT has_table_privilege(current_user,'public.oauth_grants','DELETE') AS no_grant_delete,
+    NOT has_schema_privilege(current_user,'public','CREATE') AS no_ddl
+    FROM pg_roles WHERE rolname=current_user`;
+
 export async function grantRuntime(client) {
   for (const statement of RUNTIME_GRANTS) await client.query(statement);
 }
@@ -80,15 +148,18 @@ export async function grantRuntime(client) {
 // Logical backup: the user's data, that is projects, courses, tasks and notes. OAuth grants and
 // the summary ledger are operational state and are deliberately left out: after a restore, clients
 // log in again. Every value is validated before it is written or restored.
-// Format 4 is written; formats 2 (before courses) and 3 (before working memory) can still be
-// restored: fields and tables added later take their defaults, exactly as the migrations give
-// them to existing rows.
+// Format 5 is written (format 4 plus the gym tables); formats 2 (before courses), 3 (before
+// working memory) and 4 (before gym) can still be restored: fields and tables added later take
+// their defaults, exactly as the migrations give them to existing rows (no gym rows).
 const id = z.string().uuid();
 const instant = z.iso.datetime();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
 const key = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).nullable();
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const priority = z.enum(['low', 'normal', 'high']);
+const muscle = z.enum(GYM_MUSCLES);
+const gymName = z.string().min(1).max(100);
+const numericText = z.string().regex(/^-?\d{1,4}(\.\d{1,20})?$/);
 // Order matters for restoring: a table comes after the tables it references.
 const TABLES = {
   projects: z.object({ id, owner_id: id, name: z.string().min(1).max(200), description: z.string().max(2000),
@@ -112,11 +183,40 @@ const TABLES = {
     course_id: id.nullable().default(null),
     source_type: z.enum(['conversation', 'gmail', 'calendar', 'drive', 'notion', 'web', 'other']).default('conversation'),
     source_ref: z.string().max(500).default(''), source_date: day.default(null) }).strict(),
+  // Gym (006, format 5). The receive marker (received_xid, received_seq) is NOT in the file: it
+  // is the position of a row in GET /gym/changes of THIS database. On restore the column defaults
+  // give every row a new marker inside the restore transaction, so a phone that syncs from an
+  // empty cursor receives everything. received_at (when the server stored it) is kept as it was.
+  // numeric columns (weight_kg, rpe) travel as text so no decimal is ever rounded.
+  gym_exercises: z.object({ id, owner_id: id, name: gymName, kind: z.enum(GYM_EXERCISE_KINDS), muscle_group: muscle,
+    secondary_muscles: z.array(muscle).max(GYM_MUSCLES.length).nullable(), rest_seconds: z.number().int().min(0).max(3600).nullable(),
+    status: z.enum(['active', 'archived']), updated_at: instant, received_at: instant }).strict(),
+  gym_templates: z.object({ id, owner_id: id, name: gymName, folder: z.string().max(100).nullable(),
+    exercises: z.array(z.object({ exercise_id: id, sets: z.number().int().min(1).max(20),
+      rest_seconds: z.number().int().min(0).max(3600).nullable() }).strict()).max(50),
+    status: z.enum(['active', 'archived']), updated_at: instant, received_at: instant }).strict(),
+  gym_workouts: z.object({ id, owner_id: id, name: gymName, started_at: instant, ended_at: instant.nullable(),
+    template_id: id.nullable(), notes: z.string().max(2000).nullable(), source: z.enum(['app', 'hevy']),
+    external_id: z.string().min(1).max(200).nullable(), status: z.enum(['done', 'discarded']), updated_at: instant,
+    received_at: instant }).strict(),
+  gym_sets: z.object({ id, owner_id: id, workout_id: id, exercise_id: id, exercise_order: z.number().int().min(0).max(999),
+    set_number: z.number().int().min(0).max(999), kind: z.enum(GYM_SET_KINDS), weight_kg: numericText.nullable(),
+    reps: z.number().int().min(0).max(1000).nullable(), seconds: z.number().int().min(0).max(86400).nullable(),
+    rpe: numericText.nullable(), notes: z.string().max(1000).nullable(), completed_at: instant.nullable(),
+    status: z.enum(['active', 'discarded']), received_at: instant }).strict(),
 };
-const payloadSchema = z.object({ format: z.union([z.literal(2), z.literal(3), z.literal(4)]), migrations: z.record(z.string(), z.string()),
+// jsonb columns are sent to PostgreSQL as JSON text (pg would turn a JavaScript array into a
+// PostgreSQL array literal instead).
+const JSON_COLUMNS = { gym_templates: ['exercises'] };
+const payloadSchema = z.object({ format: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  migrations: z.record(z.string(), z.string()),
   projects: z.array(TABLES.projects).max(10000), courses: z.array(TABLES.courses).max(1000).default([]),
   course_groups: z.array(TABLES.course_groups).max(10000).default([]),
-  tasks: z.array(TABLES.tasks).max(50000), notes: z.array(TABLES.notes).max(50000) }).strict();
+  tasks: z.array(TABLES.tasks).max(50000), notes: z.array(TABLES.notes).max(50000),
+  gym_exercises: z.array(TABLES.gym_exercises).max(10000).default([]),
+  gym_templates: z.array(TABLES.gym_templates).max(10000).default([]),
+  gym_workouts: z.array(TABLES.gym_workouts).max(100000).default([]),
+  gym_sets: z.array(TABLES.gym_sets).max(1000000).default([]) }).strict();
 
 export async function migrationHashes() {
   const later = await laterMigrations();
@@ -164,7 +264,7 @@ export async function snapshotData(client) {
     if (JSON.stringify(Object.fromEntries(ledger.rows.map(row => [row.version, row.sha256]))) !== JSON.stringify(migrations)) {
       throw new Error('migration_mismatch');
     }
-    const payload = { format: 4, migrations };
+    const payload = { format: 5, migrations };
     for (const [table, schema] of Object.entries(TABLES)) {
       // Explicit column list in the schema's order, so the file does not depend on column order in the database.
       payload[table] = (await client.query(`SELECT ${Object.keys(schema.shape).join(', ')} FROM public.${table} ORDER BY id`)).rows.map(plain);
@@ -188,7 +288,10 @@ export async function restoreData(client, snapshot) {
     for (const [table, schema] of Object.entries(TABLES)) {
       const columns = Object.keys(schema.shape);
       const insert = `INSERT INTO public.${table} (${columns.join(', ')}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')})`;
-      for (const row of payload[table]) await client.query(insert, columns.map(column => row[column]));
+      const json = JSON_COLUMNS[table] ?? [];
+      for (const row of payload[table]) {
+        await client.query(insert, columns.map(column => (json.includes(column) ? JSON.stringify(row[column]) : row[column])));
+      }
     }
     await client.query('COMMIT');
   } catch (error) { await client.query('ROLLBACK'); throw error; }
@@ -197,7 +300,8 @@ export async function restoreData(client, snapshot) {
 // --- Data policy operations (D027). Run by the developer with the migration role, never by the Worker. ---
 
 // Permanently erases what the user already discarded (forgotten notes, cancelled tasks, archived
-// projects and courses with everything inside them) once it is older than `days`, plus expired
+// projects and courses with everything inside them; discarded gym workouts and sets, and archived
+// gym templates and exercises nothing kept uses) once it is older than `days`, plus expired
 // operational rows. With confirm = false everything runs and is rolled back: an exact preview.
 // Command-line arguments of the purge: `--days N` and `--confirm`, nothing else. Erasing needs an
 // explicit period, so a typo (`--day 90`, `--days=90`, an empty value) can never erase with a default.
@@ -219,6 +323,9 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
   const count = async (text, values = [cutoff]) => (await client.query(text, values)).rowCount;
   const archivedProjects = "SELECT id FROM public.projects WHERE status = 'archived' AND updated_at < $1";
   const archivedCourses = "SELECT id FROM public.courses WHERE status = 'archived' AND updated_at < $1";
+  const discardedWorkouts = "SELECT id FROM public.gym_workouts WHERE status = 'discarded' AND updated_at < $1";
+  const archivedTemplate = "t.status = 'archived' AND t.updated_at < $1";
+  const archivedExercise = "e.status = 'archived' AND e.updated_at < $1";
   await client.query('BEGIN');
   try {
     // A task or note inside an archived project (or course) that also belongs to a live course (or
@@ -243,9 +350,27 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
       oauth_grants: await count(`DELETE FROM public.oauth_grants WHERE revoked_at < $1 OR refresh_expires_at < $1
         OR (code_used_at IS NULL AND code_expires_at < $1)`),
       summary_runs: await count("DELETE FROM public.summary_runs WHERE summary_date < ($1::timestamptz AT TIME ZONE 'Europe/Madrid')::date"),
+      // Gym (006). Sets first: those of discarded workouts and those removed from a workout (a
+      // removed set is marked discarded and its received_at is the moment it was removed).
+      gym_sets: await count(`DELETE FROM public.gym_sets WHERE workout_id IN (${discardedWorkouts})
+        OR (status = 'discarded' AND received_at < $1)`),
+      gym_workouts: await count(`DELETE FROM public.gym_workouts WHERE id IN (${discardedWorkouts})`),
+      // An archived template or exercise is erased only when nothing kept still points to it: a
+      // workout (templates) or a set or a template (exercises). Unlinking is not possible here
+      // (a set always needs its exercise), so those are kept and counted in `kept`.
+      gym_templates: await count(`DELETE FROM public.gym_templates t WHERE ${archivedTemplate}
+        AND NOT EXISTS (SELECT 1 FROM public.gym_workouts w WHERE w.template_id = t.id)`),
+      gym_exercises: await count(`DELETE FROM public.gym_exercises e WHERE ${archivedExercise}
+        AND NOT EXISTS (SELECT 1 FROM public.gym_sets s WHERE s.exercise_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM public.gym_templates t, jsonb_array_elements(t.exercises) AS item
+          WHERE t.owner_id = e.owner_id AND item->>'exercise_id' = e.id::text)`),
+    };
+    const kept = {
+      gym_templates: await count(`SELECT 1 FROM public.gym_templates t WHERE ${archivedTemplate}`),
+      gym_exercises: await count(`SELECT 1 FROM public.gym_exercises e WHERE ${archivedExercise}`),
     };
     await client.query(confirm ? 'COMMIT' : 'ROLLBACK');
-    return { erased, unlinked, confirmed: confirm, cutoff };
+    return { erased, unlinked, kept, confirmed: confirm, cutoff };
   } catch (error) { await client.query('ROLLBACK'); throw error; }
 }
 

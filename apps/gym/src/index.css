@@ -1,0 +1,74 @@
+/* Geist is bundled (self-hosted woff2 under /gym/assets/): the CSP allows no third-party font origin. */
+@import '@fontsource-variable/geist';
+@import 'tailwindcss';
+
+/* Design tokens (from SUPER TRACKER's design system; gym only). */
+@theme {
+  --font-sans: 'Geist Variable', system-ui, sans-serif;
+
+  --color-bg: #000000;
+  --color-surface: #0e1012;
+  --color-raised: #1a1d21;
+  --color-line: #1e2226;
+  --color-text: #f2f3f5;
+  --color-muted: #8a9098;
+  --color-faint: #6b727a;
+  --color-dim: #4a5058;
+
+  --color-accent: #3d8bff;
+  --color-done: #22c55e;
+  --color-danger: #ff6b5e;
+  /* Drop-set label in the active workout. */
+  --color-drop: #22e6ff;
+
+  /* Training days in the calendar and load chart. */
+  --color-gym: #3d8bff;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background: var(--color-bg);
+}
+
+body {
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button {
+  cursor: pointer;
+}
+
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+
+@keyframes pop {
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top), 16px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}

@@ -24,9 +24,21 @@ const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 // any other redirect is rejected, so a stranger cannot receive a code for this server.
 const CLAUDE_CALLBACKS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
 
-export function isAllowedRedirect(value) {
+// The gym app (decision G4) is served by this same Worker and receives its code at exactly one
+// address of this server. Exact string comparison: no prefix, no other path, no query.
+export const GYM_CALLBACK_PATH = '/gym/callback';
+export const gymRedirect = origin => `${origin}${GYM_CALLBACK_PATH}`;
+
+// Which part of Jarvis a connection may use, decided here by the server from the redirect that
+// was verified for the client, never from anything the client asks for. 'gym' tokens can only
+// call /api/v1/gym/*; everything else is a 'full' connection, as before.
+export const audienceFor = (redirect, origin) => (redirect === gymRedirect(origin) ? 'gym' : 'full');
+
+// `origin` is this server's own origin. Without it (older callers), only Claude and loopback.
+export function isAllowedRedirect(value, origin = null) {
   if (typeof value !== 'string' || value.length > 300) return false;
   if (CLAUDE_CALLBACKS.includes(value)) return true;
+  if (origin !== null && value === gymRedirect(origin)) return true;
   let url;
   try { url = new URL(value); } catch { return false; }
   // Loopback redirect for native clients on the user's own machine (RFC 8252), e.g. Claude Code.
@@ -38,10 +50,12 @@ const withoutPort = value => { const url = new URL(value); url.port = ''; return
 
 // Exact match with a registered redirect. For loopback addresses the port is ignored, because
 // native clients listen on a different free port each time (RFC 8252 section 7.3).
-function isRegisteredRedirect(registered, redirect) {
-  if (!isAllowedRedirect(redirect)) return false;
+function isRegisteredRedirect(registered, redirect, origin) {
+  if (!isAllowedRedirect(redirect, origin)) return false;
   if (registered.includes(redirect)) return true;
-  return redirect.startsWith('http://') && registered.some(candidate =>
+  // The port exception only applies to loopback addresses (checked without the origin, so the
+  // gym callback of a deployed server never gets it).
+  return isAllowedRedirect(redirect) && redirect.startsWith('http://') && registered.some(candidate =>
     isAllowedRedirect(candidate) && candidate.startsWith('http://') && withoutPort(candidate) === withoutPort(redirect));
 }
 
@@ -129,10 +143,10 @@ function metadata(origin, path) {
 
 // Dynamic Client Registration (RFC 7591) without storage: the client_id is the signed
 // registration itself, so anonymous callers can never fill the database.
-async function register(request, settings, readJson) {
+async function register(request, origin, settings, readJson) {
   const body = await readJson(request);
   const uris = body?.redirect_uris;
-  if (!Array.isArray(uris) || uris.length < 1 || uris.length > 5 || !uris.every(isAllowedRedirect)) {
+  if (!Array.isArray(uris) || uris.length < 1 || uris.length > 5 || !uris.every(uri => isAllowedRedirect(uri, origin))) {
     return oauthError('invalid_redirect_uri');
   }
   const name = typeof body.client_name === 'string' ? body.client_name.slice(0, 80) : 'Client sense nom';
@@ -149,7 +163,7 @@ async function validAuthorization(settings, origin, params) {
   const client = await openClient(settings.secret, params.get('client_id'));
   if (!client) return { failure: 'Client desconegut. Torna a afegir el connector a Claude.' };
   const redirect = params.get('redirect_uri');
-  if (!isRegisteredRedirect(client.r, redirect)) return { failure: 'Adreça de retorn no permesa.' };
+  if (!isRegisteredRedirect(client.r, redirect, origin)) return { failure: 'Adreça de retorn no permesa.' };
   const state = params.get('state') ?? '';
   const resource = params.get('resource');
   if (params.get('response_type') !== 'code' || params.get('code_challenge_method') !== 'S256' ||
@@ -169,11 +183,18 @@ async function consent(url, settings, now) {
     c: request.clientId, r: request.redirect, s: request.state, k: request.challenge,
     x: await sha256Hex(csrf), exp: now + LOGIN_TTL_MS,
   });
-  return page('Autoritzar accés a Jarvis', `
-<p>Una aplicació demana permís per llegir i crear dades al teu Jarvis.</p>
+  // The gym statement depends only on the verified redirect, never on the client's declared name.
+  const gym = audienceFor(request.redirect, url.origin) === 'gym';
+  const intro = gym
+    ? `<p>L’<strong>app de gimnàs de Jarvis</strong> demana permís per llegir i desar els teus entrenaments.</p>
+<p><strong>Accés limitat a les dades d’entrenament</strong> (exercicis, plantilles, entrenaments i sèries).
+Aquesta connexió no podrà veure ni canviar projectes, tasques, notes ni assignatures.</p>`
+    : '<p>Una aplicació demana permís per llegir i crear dades al teu Jarvis.</p>';
+  return page(gym ? 'Autoritzar l’app de gimnàs' : 'Autoritzar accés a Jarvis', `
+${intro}
 <dl><dt>Nom declarat per l’aplicació (no verificat)</dt><dd>${escapeHtml(request.client.n)}</dd>
-<dt>L’accés s’entregarà a</dt><dd>${escapeHtml(new URL(request.redirect).host)}</dd></dl>
-<p class="warn"><strong>Continua només si acabes d’iniciar tu aquesta connexió</strong> des de Claude.
+<dt>L’accés s’entregarà a</dt><dd>${escapeHtml(gym ? `${new URL(request.redirect).host}${GYM_CALLBACK_PATH}` : new URL(request.redirect).host)}</dd></dl>
+<p class="warn"><strong>Continua només si acabes d’iniciar tu aquesta connexió</strong> des de ${gym ? 'l’app de gimnàs' : 'Claude'}.
 Si has arribat aquí per un enllaç que t’han enviat, tanca la pestanya.</p>
 <form method="post" action="/oauth/authorize"><input type="hidden" name="request" value="${escapeHtml(sealed)}">
 <p><label><input type="checkbox" name="confirmed" value="yes" required>
@@ -248,6 +269,8 @@ async function callback(request, url, settings, repository, fetchUpstream, now) 
   await repository().createGrant({
     id: crypto.randomUUID(), owner_id: settings.owner, client_hash: login.c, redirect_uri: login.r,
     code_hash: await sha256Hex(code), code_challenge: login.k, code_expires_at: new Date(now + CODE_TTL_MS),
+    // login.r is the redirect verified at consent time and carried in a signed cookie.
+    audience: audienceFor(login.r, url.origin),
   });
   const target = new URL(login.r);
   target.searchParams.set('code', code);
@@ -328,7 +351,7 @@ export async function handleOAuth(request, url, env, { repository, fetchUpstream
   const settings = oauthSettings(env);
   const route = `${request.method} ${path}`;
   if (isMetadata && request.method === 'GET') return metadata(url.origin, path);
-  if (route === 'POST /oauth/register') return register(request, settings, readJson);
+  if (route === 'POST /oauth/register') return register(request, url.origin, settings, readJson);
   if (route === 'GET /oauth/authorize') return consent(url, settings, now);
   if (route === 'POST /oauth/authorize') return approve(request, url, settings, now, readForm);
   if (route === 'GET /oauth/callback') return callback(request, url, settings, repository, fetchUpstream, now);

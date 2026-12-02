@@ -1,4 +1,5 @@
 import { AppError } from './errors.js';
+import { SYNC_MAX_BYTES } from './gym.js';
 
 // HTTP adapter for the domain services: the same operations the MCP tools expose.
 // Returns a [body, status] pair, or throws 404 when no route matches.
@@ -22,7 +23,7 @@ function filters(url, { numbers = ['limit'], booleans = [] } = {}) {
 }
 
 export async function handleApi(request, url, { services, owner, readJson, sendSummary }) {
-  const { projects, tasks, notes, summary, courses, garmin } = services;
+  const { projects, tasks, notes, summary, courses, gym, coach, garmin } = services;
   const [, collection, id, action, ...rest] = url.pathname.slice('/api/v1'.length).split('/');
   if (!url.pathname.startsWith('/api/v1/') || rest.length) throw new AppError(404, 'route_not_found');
   // The route name replaces ids with ":id" so the switch below can match it.
@@ -69,6 +70,17 @@ export async function handleApi(request, url, { services, owner, readJson, sendS
     case 'GET export': return [await services.exportData(owner)];
     case 'GET daily-summary': return [await summary.daily(owner, filters(url))];
     case 'POST daily-summary/send': return [await sendSummary(owner)];
+    // Gym app (the only routes a 'gym' token may call, see index.js). Only the sync route accepts
+    // a body larger than 16 KiB. summary, exercise-history and workouts are the coach reads that
+    // the MCP tools also expose (src/gym-coach.js).
+    case 'POST gym/:id': if (id === 'sync') return [await gym.sync(owner, await readJson(request, SYNC_MAX_BYTES))];
+      throw new AppError(404, 'route_not_found');
+    case 'GET gym/:id':
+      if (id === 'changes') return [await gym.changes(owner, filters(url))];
+      if (id === 'summary') return [await coach.trainingSummary(owner, filters(url))];
+      if (id === 'exercise-history') return [await coach.exerciseHistory(owner, filters(url, { numbers: ['sessions'] }))];
+      if (id === 'workouts') return [await coach.listWorkouts(owner, filters(url, { booleans: ['include_sets'] }))];
+      throw new AppError(404, 'route_not_found');
     // Live, read-only Garmin data (docs/COACH.md): nothing is stored.
     case 'GET garmin/day': return [await garmin.day(owner, filters(url))];
     case 'GET garmin/trend': return [await garmin.trend(owner, filters(url))];

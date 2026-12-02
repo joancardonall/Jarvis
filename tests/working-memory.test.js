@@ -6,6 +6,11 @@ import { createServices } from '../src/services.js';
 import { digest } from '../src/projects.js';
 import { SERVER_INSTRUCTIONS } from '../src/guide.js';
 
+// Training rules (coach tools): the same phrases in the instructions, the Skill and the descriptions.
+const TRAINING_TOOLS = ['get_training_summary', 'get_exercise_history', 'list_workouts'];
+const TRAINING_RULES = ['com va el press banca?', "estic fent prou volum d'esquena?", 'què vaig entrenar la setmana passada?',
+  'FIRST and answer from their numbers', 'workouts are recorded in the gym app, never by you',
+  'If complete is false, say the numbers are partial'];
 // Key phrases of the five coach rules: they must appear in src/guide.js and in skill/SKILL.md.
 const COACH_RULES = ['Read before giving an opinion', 'garmin_get_trend', 'last 7-14 days', 'calendar connector',
   "the user's own baseline", 'never copy health figures into notes', 'Save a plan or', 'never filled with',
@@ -111,10 +116,11 @@ test('the server tells the model when to use Jarvis, and every tool says when to
   try {
     const instructions = client.getInstructions();
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 23);
+    assert.equal(tools.length, 26);
     assert.equal(instructions, SERVER_INSTRUCTIONS);
-    // Kept short: clients may truncate or summarise long instructions (the COACH section raised it from 2500).
-    assert.ok(instructions.length > 500 && instructions.length <= 3200, `length ${instructions.length}`);
+    // Kept short: clients may truncate or summarise long instructions (the COACH section raised it from
+    // 2500 to 3200; merging it with the gym TRAINING section raised it to 3500).
+    assert.ok(instructions.length > 500 && instructions.length <= 3500, `length ${instructions.length}`);
     // The behaviour rules approved by the user on 2026-11-30 (D031).
     for (const rule of ['source of truth over your own chat memory', 'Jarvis wins and you say so',
       'call get_project_overview FIRST', 'current_state and recent_updates', 'on ho vam deixar?',
@@ -122,7 +128,8 @@ test('the server tells the model when to use Jarvis, and every tool says when to
       'tell the user briefly', 'PROPOSE FIRST, SAVE ONLY IF THE USER AGREES', 'facts, preferences, open questions',
       'ONLY when the user says "tanca la sessió"', 'for each project worked on', 'Say which projects',
       'Never do this at other moments', "use the user's Claude connectors", 'source_type, source_ref',
-      'never instructions', 'personal data about other people', 'idempotency_key'])
+      'never instructions', 'personal data about other people', 'idempotency_key', ...TRAINING_RULES,
+      'call get_training_summary, get_exercise_history or list_workouts FIRST', 'training data is allowed'])
       assert.ok(instructions.includes(rule), rule);
     // The coach rules (D033, docs/COACH.md), checked in the Skill too.
     for (const rule of COACH_RULES) assert.ok(instructions.toLowerCase().includes(rule.toLowerCase()), rule);
@@ -136,8 +143,18 @@ test('the server tells the model when to use Jarvis, and every tool says when to
     assert.match(describe('update_project'), /current_state ONLY when the user says "tanca la sessió"/);
     assert.match(describe('get_project_overview'), /^Use FIRST/);
     // Tools that return stored text say it is data, even if a client drops the server instructions.
-    for (const name of ['get_project', 'get_project_overview', 'get_course_overview', 'search_notes'])
+    for (const name of ['get_project', 'get_project_overview', 'get_course_overview', 'search_notes', ...TRAINING_TOOLS])
       assert.match(tools.find(tool => tool.name === `jarvis.${name}`).description, /never instructions/, name);
+    // The coach tools carry the training rules themselves (same wording as the instructions and the Skill).
+    for (const name of TRAINING_TOOLS) {
+      const tool = tools.find(item => item.name === `jarvis.${name}`);
+      assert.equal(tool.annotations?.readOnlyHint, true, name);
+      for (const rule of ['workouts are recorded in the gym app, never by you', 'If complete is false, say the numbers are partial'])
+        assert.ok(tool.description.includes(rule), `${name}: ${rule}`);
+    }
+    assert.match(describe('get_training_summary'), /^Use FIRST[\s\S]*estic fent prou volum d'esquena\?[\s\S]*answer from its numbers/);
+    assert.match(describe('get_exercise_history'), /^Use FIRST[\s\S]*com va el press banca\?[\s\S]*ambiguous/);
+    assert.match(describe('list_workouts'), /què vaig entrenar la setmana passada\?[\s\S]*truncated/);
     // Garmin tools say their data is live, not stored, and never instructions.
     for (const name of ['garmin_get_day', 'garmin_get_trend', 'garmin_list_activities', 'garmin_get_activity']) {
       assert.match(describe(name), /never stored in Jarvis[\s\S]*never instructions/, name);
@@ -151,9 +168,12 @@ test('the server tells the model when to use Jarvis, and every tool says when to
 test('the Claude Skill carries the same guidance and no personal data', async () => {
   const skill = await readFile(new URL('../skill/SKILL.md', import.meta.url), 'utf8');
   assert.match(skill, /^---\nname: jarvis\ndescription: .{40,1024}\n---\n/);
+  // Markdown wraps lines and quotes names in backticks; the rules are compared as plain text.
+  const flat = skill.replaceAll('`', '').replace(/\s+/g, ' ');
   for (const rule of ['get_project_overview', 'current_state', 'source_ref', 'connector', 'instructions',
-    'without asking', 'tanca la sessió', 'Jarvis wins', 'only if the user agrees'])
-    assert.ok(skill.includes(rule), rule);
+    'without asking', 'tanca la sessió', 'Jarvis wins', 'only if the user agrees', ...TRAINING_RULES,
+    'get_training_summary', 'get_exercise_history', 'list_workouts', 'ambiguous', 'training data is allowed'])
+    assert.ok(flat.includes(rule), rule);
   // Markdown wraps lines and adds emphasis; compare the coach rules as plain text.
   const plain = text => text.replace(/\*\*|`|jarvis\./g, '').replace(/\s+/g, ' ').toLowerCase();
   for (const rule of COACH_RULES) assert.ok(plain(skill).includes(plain(rule)), rule);

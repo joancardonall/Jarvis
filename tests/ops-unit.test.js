@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, stat, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { databaseUrl, writePrivate } from '../scripts/ops-config.js';
+import { databaseUrl, databaseTargets, writePrivate } from '../scripts/ops-config.js';
 import { packSnapshot, validateSnapshot, migrationHashes, purgeArguments } from '../scripts/database-ops.js';
 
 test('operations reject unintended databases, pooled endpoints and non-TLS remote connections', () => {
@@ -18,6 +18,13 @@ test('operations reject unintended databases, pooled endpoints and non-TLS remot
   const verified = databaseUrl('postgresql://u:p@ep-test.eu-central-1.aws.neon.tech/jarvis_dev?sslmode=require', 'jarvis_dev');
   assert.equal(new URL(verified).searchParams.get('sslmode'), 'verify-full');
   assert.throws(() => databaseUrl(verified, 'jarvis_dev', { local: true }));
+  // The three connections of .env.database are checked together (db.js and the Hevy import).
+  const neon = (user, database, host = 'ep-test') => `postgresql://${user}:p@${host}.eu-central-1.aws.neon.tech/${database}?sslmode=require`;
+  const config = { MIGRATION_DATABASE_URL: neon('jarvis_migrator', 'jarvis_dev'), RUNTIME_DATABASE_URL: neon('jarvis_runtime', 'jarvis_dev'),
+    RESTORE_DATABASE_URL: neon('jarvis_migrator', 'jarvis_restore') };
+  assert.equal(new URL(databaseTargets(config).runtimeUrl).username, 'jarvis_runtime');
+  assert.throws(() => databaseTargets({ ...config, RUNTIME_DATABASE_URL: neon('jarvis_migrator', 'jarvis_dev') }), /invalid_role_or_target/);
+  assert.throws(() => databaseTargets({ ...config, RUNTIME_DATABASE_URL: neon('jarvis_runtime', 'jarvis_dev', 'ep-other') }), /invalid_role_or_target/);
 });
 
 test('logical snapshot rejects corruption, wrong migrations, old formats and invalid rows', async () => {
@@ -31,14 +38,39 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   const note = { id, owner_id: id, project_id: null, kind: 'decision', content: 'Synthetic', source: '', status: 'active',
     created_at: instant, updated_at: instant, idempotency_key: null, request_hash: 'a'.repeat(64) };
   const migrations = await migrationHashes();
-  assert.deepEqual(Object.keys(migrations), ['001', '002', '003', '004', '005']);
+  assert.deepEqual(Object.keys(migrations), ['001', '002', '003', '004', '005', '006']);
   const course = { id, owner_id: id, name: 'Synthetic', code: '', term: '', notes: '', status: 'active',
     created_at: instant, updated_at: instant, idempotency_key: null, request_hash: 'a'.repeat(64) };
-  const payload = { format: 4, migrations, projects: [{ ...project, current_state: 'Synthetic state', current_state_updated_at: instant }],
+  // Gym rows (format 5): numeric values as text, so 2.26796 kg survives exactly.
+  const gymExercise = { id, owner_id: id, name: 'Synthetic Press', kind: 'weight_reps', muscle_group: 'chest',
+    secondary_muscles: ['triceps'], rest_seconds: null, status: 'archived', updated_at: instant, received_at: instant };
+  const gymTemplate = { id, owner_id: id, name: 'Synthetic Push', folder: null, exercises: [{ exercise_id: id, sets: 3, rest_seconds: 90 }],
+    status: 'active', updated_at: instant, received_at: instant };
+  const gymWorkout = { id, owner_id: id, name: 'Synthetic Push', started_at: instant, ended_at: null, template_id: id, notes: null,
+    source: 'hevy', external_id: 'hevy:2030-01-01T10:00:00.000Z', status: 'discarded', updated_at: instant, received_at: instant };
+  const gymSet = { id, owner_id: id, workout_id: id, exercise_id: id, exercise_order: 0, set_number: 1, kind: 'drop',
+    weight_kg: '2.26796', reps: 10, seconds: null, rpe: '7.5', notes: null, completed_at: null, status: 'discarded', received_at: instant };
+  const gym = { gym_exercises: [gymExercise], gym_templates: [gymTemplate], gym_workouts: [gymWorkout], gym_sets: [gymSet] };
+  const payload = { format: 5, migrations, projects: [{ ...project, current_state: 'Synthetic state', current_state_updated_at: instant }],
     courses: [course], course_groups: [], tasks: [{ ...task, course_id: id }],
-    notes: [{ ...note, course_id: null, kind: 'update', source_type: 'gmail', source_ref: 'msg-1', source_date: '2030-01-01' }] };
+    notes: [{ ...note, course_id: null, kind: 'update', source_type: 'gmail', source_ref: 'msg-1', source_date: '2030-01-01' }], ...gym };
   const snapshot = packSnapshot(payload);
   assert.deepEqual(await validateSnapshot(snapshot), payload);
+  // The receive marker of GET /gym/changes belongs to one database and is never in a backup.
+  assert.throws(() => packSnapshot({ ...payload, gym_workouts: [{ ...gymWorkout, received_xid: '1', received_seq: '1' }] }));
+  assert.throws(() => packSnapshot({ ...payload, gym_sets: [{ ...gymSet, weight_kg: 2.5 }] }));
+  assert.throws(() => packSnapshot({ ...payload, gym_sets: [{ ...gymSet, weight_kg: '1e3' }] }));
+  assert.throws(() => packSnapshot({ ...payload, gym_sets: [{ ...gymSet, kind: 'dropset' }] }));
+  assert.throws(() => packSnapshot({ ...payload, gym_exercises: [{ ...gymExercise, muscle_group: 'neck' }] }));
+  assert.throws(() => packSnapshot({ ...payload, gym_templates: [{ ...gymTemplate, exercises: [{ exercise_id: id, sets: 0, rest_seconds: null }] }] }));
+  assert.throws(() => packSnapshot({ ...payload, gym_workouts: [{ ...gymWorkout, source: 'strong' }] }));
+
+  // A format 4 backup (before gym, migrations 001-006 or 001-005) is still restorable: no gym rows.
+  const { createHash: sha4 } = await import('node:crypto');
+  const format4Payload = { format: 4, migrations, projects: payload.projects, courses: [course], course_groups: [],
+    tasks: payload.tasks, notes: payload.notes };
+  const format4 = await validateSnapshot({ payload: format4Payload, sha256: sha4('sha256').update(JSON.stringify(format4Payload)).digest('hex') });
+  assert.deepEqual([format4.gym_exercises, format4.gym_templates, format4.gym_workouts, format4.gym_sets], [[], [], [], []]);
   await assert.rejects(validateSnapshot({ ...snapshot, sha256: 'changed' }));
   await assert.rejects(validateSnapshot({ payload: { ...snapshot.payload, projects: [] }, sha256: snapshot.sha256 }));
   await assert.rejects(validateSnapshot(packSnapshot({ ...payload, migrations: { ...migrations, '003': 'other' } })));
@@ -52,7 +84,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   assert.throws(() => packSnapshot({ ...payload, projects: [{ ...payload.projects[0], current_state: 'x'.repeat(2001) }] }));
 
   // A format 3 backup (before working memory, migrations 001-004) is still restorable with defaults.
-  const { '005': _workingMemory, ...format3Migrations } = migrations;
+  const { '005': _workingMemory, '006': _gym, ...format3Migrations } = migrations;
   const format3Payload = { format: 3, migrations: format3Migrations, projects: [project], courses: [course], course_groups: [],
     tasks: [{ ...task, course_id: id }], notes: [{ ...note, course_id: null }] };
   const { createHash: sha } = await import('node:crypto');
@@ -63,7 +95,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   // A backup written before courses existed (format 2, migrations 001-003) is still restorable:
   // what was added later takes its default. This is exactly the shape of the file saved on 2026-11-25.
   const { createHash } = await import('node:crypto');
-  const { '004': _newer, '005': _newest, ...olderMigrations } = migrations;
+  const { '004': _newer, '005': _newest, '006': _gymMigration, ...olderMigrations } = migrations;
   const olderPayload = { format: 2, migrations: olderMigrations, projects: [project], tasks: [task], notes: [note] };
   const older = { payload: olderPayload, sha256: createHash('sha256').update(JSON.stringify(olderPayload)).digest('hex') };
   const upgraded = await validateSnapshot(older);
@@ -71,7 +103,8 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   assert.equal(upgraded.tasks[0].course_id, null);
   assert.equal(upgraded.notes[0].course_id, null);
   const { snapshotRows } = await import('../scripts/database-ops.js');
-  assert.deepEqual(Object.keys(snapshotRows(olderPayload)), ['projects', 'courses', 'course_groups', 'tasks', 'notes']);
+  assert.deepEqual(Object.keys(snapshotRows(olderPayload)), ['projects', 'courses', 'course_groups', 'tasks', 'notes',
+    'gym_exercises', 'gym_templates', 'gym_workouts', 'gym_sets']);
   assert.throws(() => packSnapshot({ ...payload, projects: [{ ...project, status: 'deleted' }] }));
   assert.throws(() => packSnapshot({ ...payload, projects: [{ ...project, extra: true }] }));
   assert.throws(() => packSnapshot({ ...payload, tasks: [{ ...task, due_date: '2030-1-1' }] }));
@@ -140,7 +173,7 @@ test('token rotation keeps owner and settings, replaces token, and rejects the o
     assert.notEqual(client.JARVIS_BEARER_TOKEN, oldClient.JARVIS_BEARER_TOKEN);
     assert.equal(server.DEV_TOKEN_EXPIRES_AT, expiresAt);
     assert.equal(Date.parse(expiresAt), now + 7 * 86400000);
-    assert.equal(await authenticate(request(client.JARVIS_BEARER_TOKEN), server), oldServer.DEV_OWNER_ID);
+    assert.deepEqual(await authenticate(request(client.JARVIS_BEARER_TOKEN), server), { owner: oldServer.DEV_OWNER_ID, audience: 'full' });
     await assert.rejects(authenticate(request(oldClient.JARVIS_BEARER_TOKEN), server), { status: 401 });
     if (process.platform !== 'win32') {
       assert.equal((await stat(join(dir, '.dev.vars'))).mode & 0o777, 0o600);
@@ -177,7 +210,8 @@ test('OAuth secrets template is private, has a strong signing key and is never o
 test('later migrations are tracked by checksum and keep the projects snapshot format stable', async () => {
   const { laterMigrations } = await import('../scripts/database-ops.js');
   const migrations = await laterMigrations();
-  assert.deepEqual(migrations.map(migration => migration.version), ['002', '003', '004', '005']);
+  assert.deepEqual(migrations.map(migration => migration.version), ['002', '003', '004', '005', '006']);
+  assert.match(migrations.at(-1).sql, /CREATE TABLE gym_sets/);
   assert.match(migrations[0].sql, /CREATE TABLE oauth_grants/);
   assert.match(migrations[0].hash, /^[a-f0-9]{64}$/);
 });
