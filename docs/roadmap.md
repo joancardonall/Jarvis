@@ -12,9 +12,9 @@ de Claude, i el bloc d'entrenaments és una aplicació pròpia amb l'abast pende
 Claude):** **desplegada** el 2026-11-30 (migració 005 a Neon i Worker publicat, comprovat el
 2026-12-02); **pendent** l'avaluació manual amb Claude web i fusionar a main.
 
-**D033 (Garmin en directe):** desplegada el 2026-12-02. **D034 (app de gimnàs):** implementada i
-verificada en local el 2026-12-02 (`feat/gym-app`), **no desplegada**: falta aplicar les
-migracions 006 i 007, desplegar i provar-la a l'iPhone ([DEVELOPMENT](DEVELOPMENT.md#app-de-gimnàs--d034)).
+**D033 (Garmin en directe):** desplegada el 2026-12-02. **D034 (app de gimnàs):** desplegada el
+2026-12-02 amb les migracions 006 i 007 i l'historial de Hevy importat; **pendent** provar-la a
+l'iPhone ([DEVELOPMENT](DEVELOPMENT.md#app-de-gimnàs--d034)).
 
 D023 (OAuth 2.1 amb GitHub per als connectors de Claude) està **desplegada i verificada**
 amb Claude web/app i amb Claude Code: crear en un xat i recuperar en un altre funciona.
@@ -36,9 +36,9 @@ funcionalitat d'ús real és l'**entrenador personal**):
 
 1. Fer l'avaluació manual de les 12 frases de D031 (passos a
    [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031)) i validar D027–D028 amb clients reals.
-2. **Desplegar l'app de gimnàs** ([GYM_APP](GYM_APP.md); implementada i verificada en local, no
-   desplegada): còpia, migracions 006 i 007, deploy, prova a l'iPhone (mode avió inclòs),
-   Skill actualitzada (feta el 2026-12-02) i, després, importar Hevy. Segona revisió dels canvis d'autenticació: en curs.
+2. **Validar l'app de gimnàs** ([GYM_APP](GYM_APP.md); desplegada el 2026-12-02, Hevy importat,
+   Skill actualitzada): prova a l'iPhone (mode avió inclòs), eines d'entrenament amb Claude i una
+   setmana d'ús real. Segona revisió dels canvis d'autenticació: feta, res que bloquegi.
 3. Entrenador personal (D033, [COACH](COACH.md)): la part de Garmin en directe està
    **desplegada i verificada amb Claude** el 2026-12-02 (pendent de revisar les regles);
    el gimnàs (tres eines de lectura) hi està integrat al codi però no desplegat. Abast original: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de

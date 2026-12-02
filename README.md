@@ -25,7 +25,7 @@ de sessions, la procedència de les notes i una guia perquè Claude sàpiga quan
 2026-12-02. **D034 (app de gimnàs, fusionada a `main`)** hi afegeix l'app web instal·lable
 «Jarvis Gym» (`apps/gym/`, servida pel Worker a `/gym/`, amb sincronització sense cobertura),
 tokens d'OAuth limitats a l'app, tres eines d'entrenador (26 eines en total) i la importació de
-Hevy: està **implementada i verificada en local, no desplegada** (vegeu
+Hevy: està **desplegada el 2026-12-02; prova a l'iPhone pendent** (vegeu
 [GYM_APP](docs/GYM_APP.md)).
 
 Amb Node >=22.19.0 i npm:

@@ -141,12 +141,12 @@ backend (branca `feat/calendar`) està descartada. Desplegat el 2026-11-30 des d
 procedència de les notes i guia d'ús per a Claude amb les regles de comportament aprovades
 (D031). Desplegat el 2026-12-02: entrenador personal amb Garmin en directe (D033,
 `docs/COACH.md`; clau a `GARMIN_API_KEY`, res de Garmin a Neon). App de gimnàs (D034,
-`docs/GYM_APP.md`, fusionada a `main`): **implementada i verificada en local (2026-12-02) amb
-les correccions de les revisions, NO desplegada**; les migracions 006 i 007 no estan aplicades a
-Neon, no hi ha cap dada real importada i falta provar-la en un iPhone real. La segona revisió dels
-canvis d'autenticació no ha trobat res que bloquegi (un risc residual documentat). **Següent tasca:** que l'usuari desplegui l'app seguint
-`docs/DEVELOPMENT.md` (còpia, migracions 006 i 007 **abans** del deploy, build de l'app, proves,
-deploy en una ordre separada, prova a l'iPhone) i després importi l'historial de Hevy; encara
+`docs/GYM_APP.md`, fusionada a `main`): **desplegada el 2026-12-02** (migracions 006 i 007 aplicades,
+historial de Hevy importat: 189 entrenaments); falta provar-la en un iPhone real i comprovar un
+inici de sessió OAuth després del desplegament. La segona revisió dels
+canvis d'autenticació no ha trobat res que bloquegi (un risc residual documentat). **Següent tasca:** que l'usuari provi l'app a l'iPhone
+(obrir `/gym/`, afegir a la pantalla d'inici, iniciar sessió, entrenament en mode avió,
+sincronitzar) i les eines d'entrenament amb Claude;
 l'entrenador amb Garmin ja està verificat amb Claude (2026-12-02); queda l'avaluació manual de D031. Publicar, pujar
 secrets, migrar la BD real, importar dades reals i fusionar a main els executa o els confirma
 l'usuari.
