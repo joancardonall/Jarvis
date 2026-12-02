@@ -4,6 +4,10 @@ App web instal·lable (PWA) per registrar entrenaments de gimnàs des de l'iPhon
 cobertura**, i sincronitzar-los amb Jarvis. La interfície és en anglès. El document principal
 del disseny i del contracte amb el servidor és [docs/GYM_APP.md](../../docs/GYM_APP.md).
 
+**Estat (2026-12-02):** implementada i verificada en local amb dades sintètiques (proves de l'app
+115/115, lint i build correctes); **no desplegada** i no provada en un iPhone real. Procediment de
+desplegament i d'importació de Hevy a [DEVELOPMENT](../../docs/DEVELOPMENT.md#app-de-gimnàs--d034).
+
 ## Origen i autoria
 
 Basada en **SUPER TRACKER**, de l'Iago (<https://github.com/iagoiagoiagoiago/super-tracker>),
@@ -16,11 +20,11 @@ s'han tret.
 
 | Ordre | Què fa |
 | --- | --- |
-| `npm install` | Instal·la les dependències (versions exactes, `package-lock.json`) |
+| `npm ci` | Instal·la les dependències (versions exactes, `package-lock.json`); des de l'arrel, `npm run gym:install` |
 | `npm run dev` | Servidor de desenvolupament a `http://localhost:5173/gym/`. Reenvia `/api` i `/oauth` al Worker local (`wrangler dev`, port 8787) conservant l'adreça del navegador (vegeu més avall) |
 | `npm test` | Proves (Vitest + fake-indexeddb, dades sintètiques), inclosa la prova de contracte contra el Worker real (`src/integration/`), que necessita `npm ci` a l'arrel |
 | `npm run lint` | Revisió estàtica (oxlint) |
-| `npm run build` | Comprova els tipus i genera `dist/gym/…` i `dist/_headers` |
+| `npm run build` | Comprova els tipus i genera `dist/gym/…` i `dist/_headers` (des de l'arrel, `npm run gym:build`; `test:worker`, `build` i `dev` de l'arrel la necessiten compilada) |
 
 ## Com està organitzada
 
@@ -33,7 +37,7 @@ s'han tret.
 | `src/sync/` | Contracte amb el servidor (`wire.ts`: tipus, validació i conversió local ↔ servidor), cua d'enviaments, lots i motor de sincronització |
 | `src/auth/` | Inici de sessió OAuth (PKCE S256, `state`), tokens i renovació d'un sol vol |
 | `src/pages/`, `src/components/`, `src/dashboard/` | Pantalles i components |
-| `headers/_headers` | Capçaleres de seguretat (CSP) per als *static assets* de Cloudflare |
+| `headers/_headers` | Capçaleres de seguretat (CSP) per als *static assets* de Cloudflare. **La CSP és un control de seguretat** (l'app comparteix origen amb l'OAuth): no s'hi afegeixen orígens de tercers ni `'unsafe-inline'` sense revisar-ho contra [SECURITY_PRIVACY](../../docs/SECURITY_PRIVACY.md#app-de-gimnàs-d034) |
 
 ## Desenvolupament local
 

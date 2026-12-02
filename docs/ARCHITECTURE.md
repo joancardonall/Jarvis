@@ -11,12 +11,17 @@ l'estructura, no certifica desplegament.
   D024–D026 (migració 003 a Neon i Worker publicat el 2026-11-25, cron registrat) i
   D027–D028 (assignatures, exportació, purga, gestió de connexions i còpia format 3;
   migració 004 a Neon i Worker publicat el 2026-11-25, 19 eines).
-- **Implementat, no desplegat (D031, `feat/working-memory`):** estat actual del projecte,
-  registre de sessions, procedència de les notes i guia d'ús per a Claude (`instructions`,
-  descripcions «Use when…» i la Skill de `skill/`); migració 005.
-- **Implementat, no desplegat (D033, `feat/garmin-coach`):** entrenador personal amb dades de
-  Garmin en directe (`src/garmin.js`, quatre eines de lectura, 23 en total). Disseny a
+- **Desplegat (D031):** estat actual del projecte, registre de sessions, procedència de les
+  notes i guia d'ús per a Claude (`instructions`, descripcions «Use when…» i la Skill de
+  `skill/`); migració 005 aplicada a Neon.
+- **Desplegat el 2026-12-02 (D033):** entrenador personal amb dades de Garmin en directe
+  (`src/garmin.js`, quatre eines de lectura, 23 eines en aquell moment). Disseny a
   [COACH](COACH.md).
+- **Implementat i verificat en local, NO desplegat (D034, `feat/gym-app`):** l'app de gimnàs
+  (`apps/gym/`), servida pel mateix Worker a `/gym/`, la sincronització (`src/gym.js`,
+  `src/gym-repository.js`, rutes `/api/v1/gym/*`), les migracions 006 i 007, els tokens
+  limitats a l'app i tres eines d'entrenador (26 eines en total). Document principal:
+  [GYM_APP](GYM_APP.md).
 - **Pendent:** que els clients Claude reals provin la resta d'eines; Telegram no està
   configurat. Des de D030, calendari, correu i documents es fan amb els connectors de Claude,
   no amb integracions al backend.
@@ -36,6 +41,8 @@ flowchart TD
     Services -. enviament a demanda .-> Telegram[Telegram Bot API: servei extern]
     Scheduled -. resum diari, com a màxim 1 al dia .-> Telegram
     Services -. només lectura, en directe, res a la BD .-> Garmin[Garmin Personal API: servei extern]
+    Phone[iPhone: app Jarvis Gym, PWA a /gym/] -. fitxers estàtics .-> Assets[Static assets del Worker]
+    Phone -. sincronització amb token limitat .-> API
     OAuth --> Repository
     Auth --> Repository
     Scheduled --> Repository
@@ -62,8 +69,9 @@ configurats. Garmin (D033) només es **llegeix**, quan Claude ho demana, i el re
   crea el repository només al primer ús (una petició rebutjada abans no obre BD), envia
   `/mcp` a `mcp.js` i la resta a `api.js`. També exporta `scheduled`, que crida el cron.
 - `src/api.js`: adaptador HTTP de les rutes `/api/v1/…` cap als serveis.
-- `src/mcp.js`: servidor i transport oficial; registre de les 23 eines sobre els mateixos serveis
-  (13 de D023–D026 i 6 de D027–D028, desplegades; 4 de Garmin de D033, no desplegades). Des de D031 envia les
+- `src/mcp.js`: servidor i transport oficial; registre de les 26 eines sobre els mateixos serveis
+  (13 de D023–D026, 6 de D027–D028 i 4 de Garmin de D033, desplegades; 3 d'entrenament del
+  gimnàs de D034, no desplegades). Des de D031 envia les
   `instructions` de `src/guide.js` en connectar i cada descripció comença pel seu disparador
   («Use when…»).
 - `src/guide.js` (D031): el text que diu al model quan llegir i quan desar a Jarvis. Es repeteix
@@ -84,6 +92,15 @@ configurats. Garmin (D033) només es **llegeix**, quan Claude ho demana, i el re
   la clau que l'ha obtingut; es renova si en queda menys d'una hora o després d'un 401), fa les
   peticions `GET` a un amfitrió fix i retorna una projecció per llista blanca. `index.js`
   l'afegeix als serveis (`services.garmin`) després de crear-los; no toca el repository.
+- `src/gym.js`, `src/gym-repository.js` (D034): validació estricta i regles de la sincronització
+  de l'app (guanya l'última versió, `current`, cursor), i el SQL (un sol lot per petició, amb
+  bloqueig per `external_id`). `src/gym-calc.js` i `src/gym-catalog.js`: els càlculs (1RM,
+  rècords, sèries per múscul, progrés, classificació d'exercicis) en JavaScript simple, **un sol
+  cop**, compartits amb l'app. `src/gym-coach.js`: els resums que retornen les tres eines MCP.
+- `apps/gym/` (D034): l'app web instal·lable (React, TypeScript, Vite, Dexie). Es compila amb
+  `npm run gym:build` a `apps/gym/dist`, que el Worker publica com a *static assets* (veure
+  `assets` a `wrangler.jsonc`). No és codi del Worker: viu al mòbil i només parla amb
+  `/api/v1/gym/*` i `/oauth/*`. Estructura interna a [`apps/gym/README.md`](../apps/gym/README.md).
 - `src/oauth.js`: servidor d'autorització: metadades, registre de clients, pantalla de
   consentiment, anada i tornada de GitHub i endpoint de tokens.
 - `src/tokens.js`: ajudants criptogràfics amb Web Crypto: SHA-256, HMAC-SHA-256 (signatura
@@ -94,13 +111,16 @@ configurats. Garmin (D033) només es **llegeix**, quan Claude ho demana, i el re
   una transacció explícita) i d'`oauth_grants` (`grantOperations`); munta el repository Neon.
 - `src/domain-repository.js`: SQL de llistats, edicions, tasques, notes, assignatures i
   grups, exportació i registre del resum diari, compartit per Neon i les proves PostgreSQL.
-- `migrations/001_projects.sql`, `002_oauth_grants.sql`, `003_tasks_notes_summary.sql` i
-  `004_courses.sql`: esquema revisable; no s'aplica a l'arrencada.
+- `migrations/001_projects.sql` … `007_gym_sync_epoch.sql` (001 a 005 aplicades a Neon; 006 i 007,
+  del gimnàs, pendents): esquema revisable; no s'aplica a l'arrencada.
 - `scripts/provision.js`, `db.js` i `database-ops.js`: preparació operativa,
   migració amb ledger, permisos runtime, còpia format 3 i restauració acotada, purga del
   que s'ha descartat (`npm run data:purge`) i llistat/revocació de connexions OAuth
   (`npm run oauth:connections`, `oauth:revoke`), sempre per ordres explícites del
   desenvolupador i mai des del Worker.
+- `scripts/gym-import-hevy.js` i `scripts/hevy-import.js` (D034): importació de l'exportació de
+  Hevy (`npm run gym:import-hevy`); previsualitza per defecte; es connecta amb el rol del Worker
+  i passa per la mateixa validació que la sincronització.
 - `scripts/oauth-setup.js`: prepara un fitxer privat amb la clau de signatura OAuth.
 - `scripts/telegram-setup.js`: prepara el fitxer privat amb el token del bot i desa el
   `chat_id` (`npm run telegram:setup` i `telegram:chat`).
@@ -112,6 +132,8 @@ no es criden entre si. Per això les dues vies no poden discrepar en regles ni e
 Les operacions de Garmin segueixen el mateix camí però, en lloc del repository, pregunten a
 Garmin: petició → autenticació → `garmin.js` → token (memòria) → Garmin → projecció → resposta.
 El propietari, l'estat inicial, els IDs i les dates del servidor mai són imposats pel client.
+(Excepció acotada del gimnàs: els UUID dels elements els genera el mòbil perquè fan de clau
+d'idempotència; el servidor els valida i comprova que no siguin d'un altre propietari.)
 
 L'alta i l'estat d'idempotència comparteixen fila. **Idempotència** vol dir que repetir la
 mateixa petició amb la mateixa clau no crea un segon registre. El conflicte sobre
@@ -214,12 +236,36 @@ Exemple: connectar Claude web a Jarvis. Contracte HTTP de cada pas a
 
 El propietari de les dades continua sent `DEV_OWNER_ID`: el login no crea usuaris.
 
+## L'app de gimnàs i el flux de dades (D034)
+
+L'app és una **PWA** (*Progressive Web App*: una web que es pot instal·lar a la pantalla
+d'inici i funcionar sense xarxa). Va a part del Worker però dins del mateix repositori i es
+publica amb ell, perquè així comparteixen origen i no cal obrir CORS (G1). Tres camins:
+
+1. **Fitxers de l'app:** `GET /gym/…` els serveix Cloudflare directament com a *static assets*;
+   amb `run_worker_first`, qualsevol altra ruta passa abans pel Worker. Les capçaleres de
+   seguretat (CSP) venen de `_headers`.
+2. **Inici de sessió:** l'app és un client OAuth més (PKCE amb GitHub). El servidor, veient que el
+   retorn és exactament `/gym/callback`, emet un token **limitat al gimnàs** (`audience = gym`).
+3. **Sincronització:** el mòbil desa tot a la seva còpia local (IndexedDB) i en una cua
+   d'enviaments (*outbox*); quan hi ha xarxa fa `POST /api/v1/gym/sync` (lots amb UUID, que fan
+   d'idempotència) i `GET /api/v1/gym/changes` (cursor). **Jarvis és la font de veritat**; guanya
+   l'última versió i, si el mòbil perd, el servidor li retorna la guanyadora (`current`).
+
+Les eines MCP d'entrenador llegeixen les mateixes taules `gym_*` amb els càlculs compartits, i
+Claude hi accedeix amb un token normal (`full`) pel `/mcp`. L'esquema, la sincronització i les
+decisions són a [GYM_APP](GYM_APP.md); les dades, a [DATA_MODEL](DATA_MODEL.md); els riscos
+(app i servidor comparteixen origen, la CSP com a control), a
+[SECURITY_PRIVACY](SECURITY_PRIVACY.md#app-de-gimnàs-d034).
+
 ## Decisions de simplicitat
 
 SQL explícit i poques taules de domini (`projects`, `tasks`, `notes`, `courses` i
-`course_groups`) més dues d'estat operatiu (`oauth_grants`, `summary_runs`).
-L'aplicació no esborra res: projectes i assignatures s'arxiven, les tasques es cancel·len
-i notes i grups es desactiven. L'esborrat definitiu el fa només el desenvolupador amb
+`course_groups`) més dues d'estat operatiu (`oauth_grants`, `summary_runs`) i, amb D034, les
+quatre del gimnàs (`gym_exercises`, `gym_templates`, `gym_workouts`, `gym_sets`) més
+`gym_sync_epoch`.
+L'aplicació no esborra res: projectes i assignatures s'arxiven, les tasques es cancel·len,
+notes i grups es desactiven i al gimnàs s'arxiva o es descarta. L'esborrat definitiu el fa només el desenvolupador amb
 `npm run data:purge` (D027, cicle de vida a [DATA_MODEL](DATA_MODEL.md)), de manera que un
 error de la IA no pot destruir dades. No hi ha taula d'esdeveniments,
 cua ni repository genèric: els ports de repository són objectes amb funcions SQL
