@@ -38,9 +38,13 @@ export default defineConfig({
     },
   },
   server: {
+    // The browser talks only to the Vite origin (http://localhost:5173). The proxy must keep that Host header so the
+    // local Worker sees the same origin as the browser: then the same-origin rule and the exact gym callback
+    // (`<origin>/gym/callback` → a gym-only token) work locally exactly as in production, with no exception in the
+    // Worker. `wrangler dev` builds request.url from the Host header (checked in apps/gym/README.md).
     proxy: {
-      '/api': LOCAL_WORKER,
-      '/oauth': LOCAL_WORKER,
+      '/api': { target: LOCAL_WORKER, changeOrigin: false },
+      '/oauth': { target: LOCAL_WORKER, changeOrigin: false },
     },
   },
   plugins: [
