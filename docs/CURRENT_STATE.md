@@ -77,8 +77,8 @@ Cloudflare.
 
 **Pendent abans de desplegar:** fusionar les correccions; `test:postgres` i `test:ops`; còpia;
 `db:migrate` (006 i 007) **abans** del deploy, perquè el codi nou escriu `audience`;
-`npm run gym:build`; proves i, en una ordre separada, deploy; afegir
-`<worker>/gym/callback`… no cal a GitHub (el retorn de GitHub continua sent `/oauth/callback`).
+`npm run gym:build`; proves i, en una ordre separada, deploy. No cal canviar res a l'OAuth App
+de GitHub: el seu retorn continua sent `/oauth/callback`.
 Documentació de detall (ARCHITECTURE, DATA_MODEL, contractes, SECURITY_PRIVACY, DEVELOPMENT,
 roadmap, registre d'aprenentatge) **pendent d'actualitzar**.
 
