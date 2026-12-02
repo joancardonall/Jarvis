@@ -11,8 +11,9 @@ async function matchesDevelopmentToken(token, env, now) {
   return /^[A-Za-z0-9_-]{43,128}$/.test(token) && safeEqual(await sha256Hex(token), env.DEV_TOKEN_SHA256);
 }
 
-// Returns the owner id for a valid credential and throws 401 otherwise. The owner always comes
+// Returns { owner, audience } for a valid credential and throws 401 otherwise. Both always come
 // from server-side state (configuration or the stored grant), never from the client.
+// audience 'full' may call everything; 'gym' (decision G4) only /api/v1/gym/*, see index.js.
 export async function authenticate(request, env, { repository, now = Date.now() } = {}) {
   if (!UUID.test(env.DEV_OWNER_ID ?? '')) throw new AppError(503, 'auth_not_configured');
   const header = request.headers.get('Authorization') ?? '';
@@ -23,8 +24,8 @@ export async function authenticate(request, env, { repository, now = Date.now() 
     if (!repository || !await isAccessToken(env, token)) throw new AppError(401, 'unauthorized');
     const grant = await repository().findGrantByAccess(await sha256Hex(token), new Date(now));
     if (!grant || !safeEqual(String(grant.owner_id).toLowerCase(), env.DEV_OWNER_ID.toLowerCase())) throw new AppError(401, 'unauthorized');
-    return grant.owner_id;
+    return { owner: grant.owner_id, audience: grant.audience };
   }
   if (!await matchesDevelopmentToken(token, env, now)) throw new AppError(401, 'unauthorized');
-  return env.DEV_OWNER_ID;
+  return { owner: env.DEV_OWNER_ID, audience: 'full' };
 }

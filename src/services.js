@@ -3,6 +3,7 @@ import { createTaskService, taskView } from './tasks.js';
 import { createNoteService, noteView } from './notes.js';
 import { createCourseService, courseView, groupView } from './courses.js';
 import { createSummaryService } from './summary.js';
+import { createGymService } from './gym.js';
 import { parse } from './validation.js';
 
 // Kept small enough for one response of the database driver and of an MCP client.
@@ -20,6 +21,7 @@ export function createServices(repository, clock = Date.now) {
     notes: createNoteService(repository, clock),
     courses: createCourseService(repository, clock),
     summary: createSummaryService(repository, clock),
+    gym: createGymService(repository, clock),
     // Everything a new conversation needs about one project, in a single call.
     async overview(owner, input) {
       const { project_id } = parse(projectLookup, input, 'invalid_project_id');
