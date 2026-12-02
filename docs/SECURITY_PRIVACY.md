@@ -52,7 +52,9 @@ Cada fila té prova automatitzada a `tests/oauth.test.js` o `tests/grant-storage
   durant 10 minuts. Afecta disponibilitat, no confidencialitat.
 - **Sense pantalla ni endpoint de revocació:** revocar una connexió concreta exigeix SQL amb
   el rol migrador; revocar-ho tot, canviar la clau. Les files de `oauth_grants` no es netegen.
-- **Sense scopes granulars:** un token dona accés complet a les dades del propietari.
+- **Sense scopes granulars, amb una excepció (D034):** un token normal dona accés complet a les
+  dades del propietari; només els tokens de l'app de gimnàs estan limitats a `/api/v1/gym/*`
+  (vegeu [App de gimnàs](#app-de-gimnàs-d034)).
 - **Sense CORS:** qualsevol petició amb `Origin` aliè rep 403; els clients MCP que s'executen
   dins d'un navegador no funcionen.
 - **Dependència de GitHub:** si cau o el compte queda compromès, l'accés a Jarvis també.
@@ -71,8 +73,8 @@ Limitacions afegides per D024–D026 (desplegat el 2026-11-25):
 - **Injecció d'instruccions** des de notes desades: mitigada només amb l'aprovació manual de
   les eines d'escriptura al client.
 - **Còpies locals en clar**, sense xifrat ni retenció automatitzada.
-- **Una connexió OAuth dona accés a tot:** també a tasques, notes i enviar a Telegram (sense
-  scopes granulars, vegeu a dalt).
+- **Una connexió OAuth normal dona accés a tot:** també a tasques, notes i enviar a Telegram
+  (només els tokens de l'app de gimnàs són limitats, vegeu [D034](#app-de-gimnàs-d034)).
 
 ## Projectes, tasques, notes i Telegram (D024–D026)
 
@@ -169,7 +171,7 @@ una tasca o nota no desitjada, visible i reversible; res s'esborra.
 
 ### Garmin en directe (D033)
 
-**Estat:** implementat a `feat/garmin-coach`, no desplegat. Disseny a [COACH](COACH.md). Jarvis
+**Estat:** desplegat el 2026-12-02 (crida autenticada pel Worker publicat pendent de provar). Disseny a [COACH](COACH.md). Jarvis
 llegeix la recuperació i les activitats de l'usuari de la Garmin Personal API quan Claude ho
 demana i **no les desa**: no hi ha taula, còpia ni registre amb dades de Garmin.
 
@@ -191,7 +193,7 @@ cos de les respostes de Garmin no es llegeix si l'estat no és 200 ni es reenvia
 | Una resposta enorme o lenta bloqueja el Worker | 10 s de temps límit per petició, aplicat pel codi a la resposta i a cada tros del cos (no depèn que l'entorn respecti el senyal d'avortament), i 1 MiB màxim; tot això és `garmin_unavailable` |
 | Dades inesperades de Garmin (tipus canviats, dates fora de rang) fan petar el Worker | La projecció comprova cada tipus; qualsevol excepció en projectar és `garmin_unavailable`, mai un error intern |
 | El nom d'una activitat conté instruccions (injecció) | El nom és text de l'usuari: una línia de 120 caràcters com a màxim, sense caràcters invisibles (format, ús privat, etiquetes Unicode) que podrien amagar text; les descripcions i les regles diuen que és una dada, mai una ordre |
-| Un client amb un token d'abast limitat (app de gimnàs, G4) llegeix la salut | Les eines exigeixen la mateixa autenticació que la resta de Jarvis. L'exclusió la farà la comprovació d'abast que arriba amb la branca del gimnàs; **s'ha de tornar a verificar en fusionar-les** |
+| Un client amb un token d'abast limitat (app de gimnàs, G4) llegeix la salut | Un token `gym` només és acceptat a `/api/v1/gym/*` i rep `403 insufficient_scope` a la resta, incloses `/api/v1/garmin/*` i `/mcp` (la regla és per prefix de ruta; les proves del gimnàs cobreixen `/mcp` i altres rutes, però **cap prova no crida `garmin/*` amb un token `gym`**) |
 | Bucles de reintents contra Garmin | Un sol reintent, i només després d'un 401 (token renovat); un 429 es retorna com `garmin_rate_limited` |
 
 **Riscos residuals.** Les dades de salut viatgen al client d'IA quan es consulten (acceptat a
@@ -201,6 +203,55 @@ La clau **caduca en un any** com a màxim: si no es renova, l'entrenador deixa d
 (`garmin_key_rejected`) però la resta de Jarvis no. La memòria del token és per instància del
 Worker: dues instàncies poden demanar cada una el seu token (inofensiu). Les regles d'entrenador
 són orientació per al model, no un control: no impedeixen que Claude doni un mal consell.
+
+## App de gimnàs (D034)
+
+**Estat:** implementada i verificada en local; **no desplegada**. Una **segona revisió dels
+canvis d'autenticació està en curs**. Disseny a [GYM_APP](GYM_APP.md). Aquest és un canvi de
+l'OAuth: segons les regles del projecte, es revisa contra aquest model d'amenaces i manté les
+seves proves, sense dreceres ni vies alternatives.
+
+**Idea de fons.** L'app «Jarvis Gym» és una pàgina web que servim des del **mateix origen** que
+l'OAuth i l'API (G1). Això evita obrir CORS, però vol dir que el codi de l'app i el servidor
+d'autorització comparteixen frontera: qualsevol cosa que pugui executar JavaScript dins de l'app
+pot fer peticions al mateix origen. De la dificultat de ser a la vegada client i servidor al
+mateix lloc surten els controls següents.
+
+| Amenaça | Protecció | Límit |
+| --- | --- | --- |
+| Un token robat del mòbil dona accés a tot Jarvis | **Tokens limitats a l'app (G4).** Si el retorn de l'autorització és exactament `<origen>/gym/callback`, el servidor marca la concessió amb `audience = gym` (mai un paràmetre del client; es conserva en renovar). Només serveix a `/api/v1/gym/*`: `403 insufficient_scope` a `/mcp`, `/api/v1/garmin/*` i la resta, i a rutes que imiten el prefix (`/api/v1/gym/../…`, `/api/v1/gymnastics/…`). El rol runtime **no pot canviar `audience`** (permís `UPDATE` per columnes a `oauth_grants`) | L'abast és el gimnàs: dades d'entrenament pròpies (D032) |
+| Un script dins de l'app roba els tokens que l'app guarda a IndexedDB (XSS) | **La CSP de `apps/gym/headers/_headers` és un control de seguretat**: `default-src 'none'`, scripts, estils, imatges, tipus de lletra, connexions, manifest i *workers* només de `'self'`, `form-action 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`, `object-src 'none'`; res de tercers ni `eval`; cap HTML generat a partir de dades | Cap defensa del servidor pot impedir que un script de l'app llegeixi els tokens `gym` que l'app mateixa té: només la CSP i el codi net. Revisar-la com el codi d'OAuth |
+| Un script de l'app (mateix origen) condueix el consentiment amb `fetch` i obté un token | **Regla de Fetch Metadata.** Si el navegador envia `Sec-Fetch-*`, `GET /oauth/authorize`, `POST /oauth/authorize` i `GET /oauth/callback` només s'accepten com a **navegació de pàgina completa** (`isTopLevelNavigation`, `src/oauth.js`); el `POST` també ha de ser `same-origin`. Un `fetch` té `Sec-Fetch-Mode: cors` i es rebutja. La pantalla de consentiment de l'app envia `Cross-Origin-Opener-Policy: noopener-allow-popups` (l'app l'obre com a navegació, mai com a finestra emergent) | **Un client sense Fetch Metadata** només conserva les comprovacions anteriors (`Origin`, galeta, casella). **Residual:** no frena un script que redirigeixi la pàgina sencera; per això la CSP |
+| Una petició del mateix origen es colava a rutes sensibles | `Origin` igual al propi només s'accepta a `/api/v1/gym/*`, `POST /oauth/token` i `POST /oauth/register` (no fan servir galetes: no obren CSRF). Qualsevol altre `Origin` → `403 origin_forbidden`. `Referrer-Policy: same-origin` (no `no-referrer`) perquè amb `no-referrer` el navegador enviaria `Origin: null` | — |
+| Un fitxer perdut a `dist/` tapa una ruta del Worker | `run_worker_first` fa que tot el que no és `/gym` passi primer pel Worker | Només provat amb workerd local; el *router* real de Cloudflare no s'ha verificat |
+| Un token `gym` manipula l'esborrat definitiu: descarta un entrenament amb un `updated_at` antic perquè la purga el netegi de seguida | **La purga mesura l'antiguitat amb `received_at`**, l'instant del servidor, mai amb el rellotge del mòbil; els 30 dies de marge de D027 s'apliquen igual. Un `updated_at` més d'un dia per davant del servidor es rebutja (`future_updated_at`) | — |
+| Text mal format (NUL, mitges parelles UTF-16) fa fallar tot un lot o desa dades que no es poden restaurar | La validació els rebutja a cada element; un element invàlid no fa fallar els altres | — |
+| Un mòbil perdut | `npm run oauth:revoke` (revoca la connexió; el token deixa de servir en l'acte) i, si cal, canviar `OAUTH_SIGNING_KEY`. Les dades a Jarvis no s'esborren | Dades no sincronitzades al mòbil perdut es perden |
+| Restaurar una còpia fa que un mòbil es quedi sense veure dades noves | El cursor porta l'identificador de la BD (migració 007) i un cursor d'una altra BD es refusa (`invalid_cursor`) | — |
+| El Worker esborra o canvia el propietari de dades del gimnàs per un error de codi | El rol runtime **no té `DELETE`** a les taules `gym_*`, i no pot actualitzar `owner_id` ni l'entrenament d'una sèrie; tot el SQL filtra pel propietari (id d'un altre propietari → `id_conflict`) | — |
+
+**Alternativa descartada (D034):** servir l'app des d'un altre origen. Tancaria del tot el risc
+d'un script de l'app conduint el consentiment, però obliga a obrir CORS i a dos desplegaments.
+
+**Riscos residuals que s'accepten i es documenten:**
+
+- **Text desat que torna a Claude.** Els noms d'exercici i les notes de les sèries i dels
+  entrenaments (inclosos els importats de Hevy) són text escrit per una persona o per una
+  exportació, i les eines d'entrenament el retornen al model. Podria contenir frases que sembli que
+  donin ordres (injecció d'instruccions, vegeu més amunt). Les eines són de només lectura, la guia
+  i les descripcions diuen que és dada, i les eines d'escriptura es mantenen a «Needs approval», però
+  Jarvis no ho pot impedir del tot.
+- **Mòbil robat amb la sessió oberta:** qui el desbloqueja veu i edita les dades del gimnàs fins que
+  es revoca la connexió.
+- **Dades d'entrenament a Neon:** dades pròpies de l'usuari, permeses per D032; res de dades
+  bancàries ni de tercers (D027). Les proves fan servir només dades sintètiques.
+- **`workout_data.csv` i qualsevol exportació real de Hevy són dades personals:** estan ignorats per
+  Git i **no entren mai al repositori**.
+- **Dependències:** un avís de `cross-spawn` al SDK de MCP no és accessible al Worker (només el
+  transport `stdio` del SDK el fa servir, i no s'hi fa servir).
+- **No verificat:** el *router* i `_headers` reals de Cloudflare; l'inici de sessió real amb GitHub
+  des de l'app; iOS (si el navegador integrat comparteix emmagatzematge amb l'app instal·lada és una
+  hipòtesi); si les capçaleres `Sec-Fetch-*` arriben intactes pel proxy de Cloudflare.
 
 ## Token fix de desenvolupament (D013, opcional)
 

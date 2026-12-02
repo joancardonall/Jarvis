@@ -194,12 +194,52 @@ Flux complet a [ARCHITECTURE](ARCHITECTURE.md).
 | previous_refresh_hash / refresh_rotated_at | char(64) UNIQUE nullable; token anterior a la rotació i quan es va fer |
 | superseded_refresh_hash | char(64) UNIQUE nullable; token substituït per un reintent, per detectar dos posseïdors |
 | revoked_at | timestamptz nullable; connexió revocada |
+| audience | text NOT NULL, `full` (per defecte) o `gym` (006, G4); l'estableix el servidor en crear la connexió, segons l'adreça de retorn, i **el rol runtime no el pot canviar** |
 | created_at | timestamptz NOT NULL, per defecte now() |
 
 Els hashes són SHA-256 hexadecimals validats amb `CHECK`. **Mai es desen codis ni tokens
 en clar**: Jarvis només necessita comparar el hash del que rep, i així una còpia filtrada
 de la BD no dona accés. No hi ha taula de clients (el `client_id` és un registre signat)
 ni d'usuaris.
+
+## Entrenaments de gimnàs: `gym_*` (006–007, D034)
+
+**Estat:** implementades a `migrations/006_gym.sql` i `007_gym_sync_epoch.sql`; **no aplicades a
+Neon**. Disseny i contracte a [GYM_APP](GYM_APP.md); els fitxers de migració porten els comentaris
+detallats. Els identificadors són **UUID generats pel mòbil** (`crypto.randomUUID()`): fan de
+clau d'idempotència de la sincronització, així que enviar dues vegades el mateix element no pot
+crear duplicats. Pesos en kg i instants en UTC. Totes les taules porten `owner_id` i claus
+foranes compostes `(id, owner_id)`, com la resta.
+
+| Taula | Camps principals |
+| --- | --- |
+| `gym_exercises` | `name` (1–100), `kind` (`weight_reps`, `bodyweight_plus`, `reps_only`, `duration`), `muscle_group` (14 valors), `secondary_muscles` (llista, pot ser nul: «no definit», l'app dedueix pel nom), `rest_seconds` (0–3600), `status` (`active`/`archived`) |
+| `gym_templates` | `name`, `folder`, `exercises` (JSON: llista ordenada de `{exercise_id, sets, rest_seconds}`, màxim 50), `status` |
+| `gym_workouts` | `name`, `started_at`, `ended_at` (no anterior a l'inici), `template_id` (clau composta amb el propietari), `notes` (2.000), `source` (`app`/`hevy`), `external_id` (únic per propietari quan no és nul), `status` (`done`/`discarded`) |
+| `gym_sets` | `workout_id`, `exercise_id` (claus compostes), `exercise_order`, `set_number`, `kind` (`normal`, `warmup`, `drop`, `failure`), `weight_kg` (numèric, es desa tal com arriba; pot ser negatiu per a exercicis assistits), `reps`, `seconds`, `rpe` (1–10 en passos de 0,5), `notes` (1.000), `completed_at`, `status` (`active`/`discarded`) |
+| `gym_sync_epoch` (007) | Una sola fila: `epoch`, un UUID aleatori que identifica **aquesta** base de dades |
+
+Exercicis, plantilles i entrenaments porten a més `updated_at` (el posa el mòbil i decideix quina
+versió guanya) i `received_at` (el posa **el servidor**, mai el mòbil; és el que fa servir la
+purga). Els tres duen també el **marcador de recepció** `received_xid` (id de la transacció que
+l'ha escrit, `pg_current_xact_id()`) i `received_seq` (número d'una seqüència `gym_receive_seq`
+compartida): el cursor de `GET /api/v1/gym/changes` recorre les files en aquest ordre i només
+retorna les d'una transacció més antiga que qualsevol altra en curs. Per què no un instant: moltes
+files d'una mateixa petició comparteixen instant, i els números de seqüència es donen abans del
+`COMMIT`, de manera que una transacció lenta podria confirmar un número baix després que un lector
+l'hagi superat. Ordenant per transacció cada pàgina és definitiva. `gym_sets` no té marcador:
+viatja sempre dins del seu entrenament.
+
+**Identificador de BD (007).** El cursor és una posició que només té sentit a la base de dades que
+l'ha generat. `gym_sync_epoch.epoch` s'escriu dins de cada cursor; si algú restaura una còpia en
+una BD nova, aquesta té un valor diferent (la migració es torna a executar) i els cursors dels
+mòbils es refusen amb `422 invalid_cursor`, de manera que l'app ho torna a descarregar tot.
+**No és a la còpia** (només es copien les dades de l'usuari). El rol runtime només el pot llegir.
+
+**Res s'esborra des de l'aplicació:** exercicis i plantilles s'arxiven, entrenaments i sèries es
+descarten. El rol runtime **no té `DELETE`** a cap taula `gym_*` i no pot canviar `owner_id`, ni
+l'entrenament d'una sèrie (permisos `UPDATE` per columnes, vegeu més avall). Només
+`npm run data:purge` esborra de debò (cicle de vida, més avall).
 
 ## Permisos del rol runtime
 
@@ -216,13 +256,19 @@ editables.
 | summary_runs | status, attempts, updated_at |
 | courses (004) | idempotency_key, name, code, term, notes, status, updated_at |
 | course_groups (004) | teacher, schedule, location, status, updated_at |
-| oauth_grants | totes (taula sencera) |
+| oauth_grants | `code_used_at`, `access_hash`, `access_expires_at`, `refresh_hash`, `refresh_expires_at`, `previous_refresh_hash`, `superseded_refresh_hash`, `refresh_rotated_at`, `revoked_at` (006: abans era la taula sencera; ara ni `owner_id`, ni l'adreça de retorn, ni `audience` es poden canviar) |
+| gym_exercises (006) | name, kind, muscle_group, secondary_muscles, rest_seconds, status, updated_at, received_at, received_xid, received_seq |
+| gym_templates (006) | name, folder, exercises, status, updated_at, received_at, received_xid, received_seq |
+| gym_workouts (006) | name, started_at, ended_at, template_id, notes, source, external_id, status, updated_at, received_at, received_xid, received_seq |
+| gym_sets (006) | exercise_id, exercise_order, set_number, kind, weight_kg, reps, seconds, rpe, notes, completed_at, status, received_at (no `workout_id` ni `owner_id`) |
+| gym_sync_epoch (007) | cap (només `SELECT`) |
 
 Totes tenen `SELECT` i `INSERT`. Així, ni amb un error de codi el runtime pot canviar
 `owner_id`, `id`, `created_at` o `request_hash` d'una fila, ni el `course_id`, `kind` o
 `label` d'un grup (canviar-los en faria un altre grup). Els permisos de 001–004 estan
-aplicats a Neon (verificat amb `db:verify`); els permisos negatius s'han provat amb
-PostgreSQL local (`npm run test:ops`).
+aplicats a Neon (verificat amb `db:verify`); els de 006–007 **no estan aplicats a Neon**. Els
+permisos negatius (inclosos els del gimnàs) s'han provat amb PostgreSQL local
+(`npm run test:ops`, 1/1 el 2026-12-02).
 
 Com que el runtime no té `DELETE`, les files d'`oauth_grants` caducades o revocades només
 s'esborren amb la purga del desenvolupador (secció següent).
@@ -253,6 +299,14 @@ Què esborra la purga, si el descart té més de N dies:
 | courses | `archived`, amb els seus grups, tasques i notes |
 | oauth_grants | connexions revocades, caducades o amb un codi mai bescanviat |
 | summary_runs | files de dies anteriors al límit |
+| gym_workouts i gym_sets (D034) | entrenaments `discarded`, amb les seves sèries; i les sèries `discarded` d'un entrenament que continua |
+| gym_templates i gym_exercises (D034) | `archived` que cap altra cosa no fa servir (cap entrenament, sèrie o plantilla els referencia); els que encara s'usen es **conserven i l'ordre els informa** |
+
+**Rellotge del gimnàs (D034).** Per als elements del gimnàs l'antiguitat es mesura amb
+`received_at`, l'instant en què **el servidor** va acceptar l'última versió, i mai amb
+`updated_at`, que l'escriu el mòbil. Si fos al revés, algú amb un token `gym` podria descartar
+un entrenament amb un `updated_at` de fa mesos i fer que la purga següent l'esborrés de seguida,
+saltant-se els 30 dies de marge de D027.
 
 **Excepció:** una tasca o nota que pertany alhora a una cosa que es purga i a una que
 continua viva (p. ex. un projecte arxivat i una assignatura activa) **no s'esborra**: només
@@ -266,16 +320,19 @@ esborrat) i el llistat de connexions; `data:purge --confirm` i `oauth:revoke` s'
 només sobre PostgreSQL local. Ordres a [DEVELOPMENT](DEVELOPMENT.md) i riscos a
 [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
 
-## Còpia lògica (format 4)
+## Còpia lògica (format 5)
 
-`npm run db:backup` desa `projects`, `courses`, `course_groups`, `tasks` i `notes` en un
+`npm run db:backup` desa `projects`, `courses`, `course_groups`, `tasks`, `notes` i, des del format 5, `gym_exercises`, `gym_templates`, `gym_workouts` i `gym_sets` en un
 fitxer nou `backups/jarvis-<data>.json` (mai en sobreescriu cap; en clar i privat);
 `npm run db:restore` restaura l'últim en una BD buida i reconstrueix l'esquema. La
 restauració és una sola transacció: si falla, la BD queda buida. **Fora de la còpia:**
 `oauth_grants` i `summary_runs`, perquè són estat operatiu; després de restaurar cal tornar
 a executar `db:migrate` i tornar a connectar els clients.
 
-Des de D031 s'escriu el **format 4** (afegeix `current_state`, `current_state_updated_at` i la
+Des de D034 s'escriu el **format 5** (format 4 més les taules del gimnàs). El marcador de recepció
+i l'identificador de BD **no hi són**: en restaurar, cada fila rep un marcador nou i la BD el seu
+propi identificador. Els **formats 2, 3 i 4** encara es restauren, sense files de gimnàs. El
+**format 4** es va escriure des de D031 i (afegeix `current_state`, `current_state_updated_at` i la
 procedència de les notes). El **format 3** (abans de D031) es restaura amb els valors per
 defecte (estat buit, procedència `conversation`). El **format 2** (abans de les assignatures) encara es pot restaurar: el que es va afegir
 després pren el valor per defecte (sense assignatures, `course_id` buit). Requisit: que les
@@ -290,8 +347,8 @@ de format 3 provada només en local). Procediment a
 
 `jarvis_migrations`: version (PK), sha256 i applied_at. Només accessible al rol
 migrador, no al runtime. `npm run db:migrate` aplica 001 i les migracions posteriors
-(002, 003 i 004) i registra cada revisió amb el seu checksum atòmicament amb l'esquema.
-No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–004.
+(fins a 007) i registra cada revisió amb el seu checksum atòmicament amb l'esquema.
+No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–005 (comprovat el 2026-12-02); la 006 i la 007 estan implementades i **pendents d'aplicar**.
 Còpia/restauració a [DEVELOPMENT](DEVELOPMENT.md), decisions D018–D019, D026 i D027.
 
 ## Model conceptual futur (no implementat)
@@ -313,7 +370,7 @@ a `notes`), memòria explícita i el registre d'enviaments del resum. Queda com 
 - Universitat: `courses` i `course_groups` ja existeixen (004, desplegada) i els lliuraments són
   tasques vinculades. Queden fora: professorat com a entitat pròpia, horari estructurat i
   qualificacions.
-- Entrenaments: `exercises`, `routines`, `routine_exercises`, `workout_sessions`, `workout_exercises`, `sets`. Conservar unitats, ordre, temps i historial; no sobreescriure sessions passades.
+- Entrenaments: implementats a [`gym_*`](#entrenaments-de-gimnàs-gym_-006-007-d034); queden fora el pes corporal i la nutrició.
 - Garmin: `external_activities` i mètriques tipades, amb timestamps i procedència; no definir fins a conèixer els camps realment disponibles.
 
 ## Regles
