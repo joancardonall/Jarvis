@@ -44,11 +44,45 @@ salut i fatiga com l'HRV), la disponibilitat de Google Calendar (amb el connecto
 D030) i les feines amb data de lliurament i el seu procés, guardades a Jarvis. Abast aprovat a
 D033 i contracte a [COACH](COACH.md). El resum del matí queda **aparcat**.
 
-## App de gimnàs (D034) — implementada i verificada en local; NO desplegada
+## App de gimnàs (D034) — desplegada el 2026-12-02 i historial de Hevy importat; prova a l'iPhone pendent
 
-Document principal: [GYM_APP](GYM_APP.md). Fusionada a `main` el 2026-12-02 (ja inclou D033 i les
-correccions de les revisions).   **No s'ha desplegat, les migracions 006 i 007 no s'han aplicat a Neon i no
-s'ha importat cap dada real.**
+Document principal: [GYM_APP](GYM_APP.md). Fusionada a `main` el 2026-12-02 (inclou D033 i les
+correccions de les revisions).
+
+**Posada en marxa (2026-12-02, executada per l'agent a petició de l'usuari: «fes tu la posada en
+marxa pas a pas»):**
+- Còpia prèvia amb el codi desplegat (commit `2c5777f`): `backups/jarvis-2026-12-02T20-00-23-799Z.json`.
+- `npm run db:migrate`: *Migrations 001-007 and runtime table grants verified.* `npm run db:verify`:
+  *Runtime connection and minimum permissions verified.* Segona còpia, format 5.
+- `npm run gym:install` i `npm run gym:build`; després `npm test` 168/168, `test:worker` 1/1,
+  proves de l'app 115/115 i `check` correcte, llegits abans de desplegar.
+- En una ordre separada, `npx wrangler deploy`: versió **`b882afad-4087-48c6-9af6-e85cb2d0686c`**,
+  missatge `D034 gym app`, 18 fitxers de l'app. Versió anterior (per desfer):
+  `16e6fd38-20b7-4567-a0c2-537e8638fc35`.
+- **Verificat des de fora contra el Cloudflare real:** `/health` 200; `/gym/` i `/gym/callback` 200
+  amb la CSP i la resta de capçaleres de `_headers`, sense scripts *inline*; `/gym/sw.js` amb
+  `no-cache`; `/_headers` 401 i `/gym/_headers` 404 (no es publiquen); `/gym/nope` 404; `/mcp`,
+  `/api/v1/projects`, `/api/v1/garmin/day` i `/api/v1/gym/changes` sense token 401; metadades OAuth
+  200; registre d'un client amb `<worker>/gym/callback` 201; pantalla de consentiment com a
+  navegació 200 amb «app de gimnàs», «Accés limitat» i `Cross-Origin-Opener-Policy:
+  noopener-allow-popups`; la mateixa pantalla demanada amb `Sec-Fetch-Mode: cors` **403**; `/mcp`
+  amb `Origin` del mateix domini 403. Això tanca els pendents «router d'assets real» i «Cloudflare
+  deixa passar `Sec-Fetch-*`».
+- **Importació de Hevy (dades reals de l'usuari, D027/D032):** previsualització i després
+  `--confirm`: *exercises: accepted 57, rejected 0; workouts: accepted 189, rejected 0* (2.163
+  sèries, del 2025-03-23 al 2026-11-30, zona `Europe/Madrid`). Una segona execució diu *Nothing to
+  write*. Tanca el pendent del driver amb transaccions, `xid8` i bloquejos **amb `pg` contra Neon**;
+  el driver HTTP del Worker amb aquestes consultes encara no s'ha exercitat. Còpia posterior:
+  `backups/jarvis-2026-12-02T20-09-09-819Z.json`.
+- **Incidència de xarxa (no del servei):** des de l'ordinador de desenvolupament les adreces on
+  resol `workers.dev` (188.114.96.5 i .97.5) no responen, tampoc per a `example.workers.dev`; el
+  Worker respon bé per una altra adreça de Cloudflare (`curl --resolve`). Ja passava abans de la
+  migració. Si el mòbil fa servir la mateixa xarxa pot no carregar l'app: provar amb dades mòbils.
+
+**No verificat encara:** cap inici de sessió OAuth real després del desplegament (Claude web/app,
+Claude Code ni l'app); la sincronització real mòbil → Worker → Neon i `changes` pel driver HTTP;
+les tres eines d'entrenador amb dades reals des de Claude; l'iPhone (instal·lació, inici de sessió
+des de l'app instal·lada, memòria persistent, pantalla encesa).
 
 **Implementat:**
 - App «Jarvis Gym» a `apps/gym/` (React 19, TypeScript, Vite, Tailwind, Dexie, vite-plugin-pwa),
