@@ -6,7 +6,7 @@ import type { Exercise, ID, Template, TemplateExercise } from '../db/schema'
 import { enqueue } from '../sync/outbox'
 import { guessKind, guessMuscleGroup } from '../calc'
 import { normalizeName } from '../lib/exerciseCatalog'
-import { MAX_NAME_LENGTH } from '../sync/wire'
+import { MAX_NAME_LENGTH, MAX_TEMPLATE_EXERCISES, MAX_TEMPLATE_SETS } from '../sync/wire'
 
 export const DEFAULT_REST_SECONDS = 180
 
@@ -54,7 +54,11 @@ export async function saveTemplate(draft: TemplateDraft, id?: ID): Promise<ID> {
   const name = normalizeName(draft.name).slice(0, MAX_NAME_LENGTH) || 'Template'
   const folder = draft.folder ? normalizeName(draft.folder).slice(0, MAX_NAME_LENGTH) || undefined : undefined
   await db.transaction('rw', [db.templates, db.outbox], async () => {
-    const template: Template = { id: templateId, name, folder, exercises: draft.exercises, status: 'active', updatedAt: now }
+    // Within the server's template limits (contract: 1–20 sets, at most 50 exercises).
+    const exercises = draft.exercises
+      .slice(0, MAX_TEMPLATE_EXERCISES)
+      .map((x) => ({ ...x, sets: Math.min(MAX_TEMPLATE_SETS, Math.max(1, x.sets)) }))
+    const template: Template = { id: templateId, name, folder, exercises, status: 'active', updatedAt: now }
     await db.templates.put(template)
     await enqueue('template', templateId, now)
   })
