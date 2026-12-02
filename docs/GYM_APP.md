@@ -181,7 +181,7 @@ Es van fer tres comprovacions independents del codi:
   (corregit amb l'identificador de BD, migració 007); més detalls de l'importador (corregits).
 - **Integració:** la prova de punta a punta esmentada, amb sis desajustos corregits.
 
-Una **segona revisió dels canvis d'autenticació: en curs.**
+**Segona revisió dels canvis d'autenticació (2026-12-02): feta, res que bloquegi.** Set de vuit punts aguanten (control de navegació, purga, `current`, cursor, validació, bloquejos i que un token `gym` rep 403 a `/api/v1/garmin/*`). Una troballa baixa–mitjana queda **documentada i no corregida**: vegeu els riscos residuals a [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
 
 ## Riscos i coses no verificades
 

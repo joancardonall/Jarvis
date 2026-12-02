@@ -46,8 +46,8 @@ D033 i contracte a [COACH](COACH.md). El resum del matí queda **aparcat**.
 
 ## App de gimnàs (D034) — implementada i verificada en local; NO desplegada
 
-Document principal: [GYM_APP](GYM_APP.md). Branca `feat/gym-app` (ja inclou D033 i les correccions
-de les revisions). **No s'ha desplegat, les migracions 006 i 007 no s'han aplicat a Neon i no
+Document principal: [GYM_APP](GYM_APP.md). Fusionada a `main` el 2026-12-02 (ja inclou D033 i les
+correccions de les revisions).   **No s'ha desplegat, les migracions 006 i 007 no s'han aplicat a Neon i no
 s'ha importat cap dada real.**
 
 **Implementat:**
@@ -85,7 +85,7 @@ correcció (`stale` feia perdre una edició amb dos dispositius, ara es retorna 
 rellotge mal posat encallava un entrenament; sèries buides comptaven com a fetes; restaurar una
 còpia trencava els cursors, ara amb l'identificador de BD; detalls de l'importador) i una prova
 d'integració que executa el codi real de l'app contra el del Worker i va trobar sis desajustos de
-contracte, tots corregits. **Segona revisió dels canvis d'autenticació: en curs.**
+contracte, tots corregits. **Segona revisió dels canvis d'autenticació (2026-12-02): feta, res que bloquegi.** Set de vuit punts aguanten (control de navegació, purga, `current`, cursor, validació, bloquejos i que un token `gym` rep 403 a `/api/v1/garmin/*`). Una troballa baixa–mitjana queda **documentada i no corregida**: vegeu els riscos residuals a [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
 
 **Verificat en local el 2026-12-02 (dades sintètiques, branca integrada):**
 
@@ -660,7 +660,7 @@ dels clients, executar `oauth:revoke` i la purga confirmada contra Neon i activa
 El 2026-11-30, redefinició de producte (D030): connectors primer; la branca `feat/calendar`
 (D029) queda descartada sense fusionar. D031 implementada a `feat/working-memory` (no pujada,
 no desplegada), amb revisió independent aplicada. Després, D033 (Garmin en directe) es va
-desplegar el 2026-12-02. D034 (app de gimnàs) està implementada i verificada en local a la
-branca `feat/gym-app` (integrada amb D033), sense desplegar ni migrar. **Per reprendre:** el
+desplegar el 2026-12-02. D034 (app de gimnàs) està implementada i verificada en local i
+fusionada a `main` (integrada amb D033), sense desplegar ni migrar. **Per reprendre:** el
 desplegament de D034 pas a pas a [DEVELOPMENT](DEVELOPMENT.md#app-de-gimnàs--d034); després, el
 [roadmap](roadmap.md).

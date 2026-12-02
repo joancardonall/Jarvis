@@ -897,18 +897,18 @@ descartable (recepta a [PostgreSQL local](#postgresql-local-per-a-les-proves-din
 abans de migrar **trencaria tots els inicis de sessió OAuth**, perquè el codi nou escriu la
 columna `audience`, que només existeix després de la migració 006.
 
-1. **Còpia abans de migrar, amb el codi de `main`.** `db:backup` exigeix que la BD tingui
-   exactament les migracions del codi: amb el codi d'aquesta branca (que ja coneix 006 i 007) i
+1. **Còpia abans de migrar, amb el codi que hi ha desplegat (D033, commit `2c5777f`).** `db:backup` exigeix que la BD tingui
+   exactament les migracions del codi: amb el codi actual de `main` (que ja coneix 006 i 007) i
    una BD sense migrar, fallaria amb `migration_mismatch`. Per això, a l'arrel:
 
    ```sh
-   git switch main
+   git switch --detach 2c5777f
    npm run db:backup
-   git switch feat/gym-app
+   git switch main
    ```
 
    *Resultat:* `backups/jarvis-<data>.json` (format 4). *Si falla:* no continuïs.
-2. **Migrar i comprovar permisos** (terminal, a l'arrel, branca `feat/gym-app`):
+2. **Migrar i comprovar permisos** (terminal, a l'arrel, branca `main`):
 
    ```sh
    npm run db:migrate
