@@ -31,7 +31,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   const note = { id, owner_id: id, project_id: null, kind: 'decision', content: 'Synthetic', source: '', status: 'active',
     created_at: instant, updated_at: instant, idempotency_key: null, request_hash: 'a'.repeat(64) };
   const migrations = await migrationHashes();
-  assert.deepEqual(Object.keys(migrations), ['001', '002', '003', '004', '005']);
+  assert.deepEqual(Object.keys(migrations), ['001', '002', '003', '004', '005', '006']);
   const course = { id, owner_id: id, name: 'Synthetic', code: '', term: '', notes: '', status: 'active',
     created_at: instant, updated_at: instant, idempotency_key: null, request_hash: 'a'.repeat(64) };
   const payload = { format: 4, migrations, projects: [{ ...project, current_state: 'Synthetic state', current_state_updated_at: instant }],
@@ -52,7 +52,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   assert.throws(() => packSnapshot({ ...payload, projects: [{ ...payload.projects[0], current_state: 'x'.repeat(2001) }] }));
 
   // A format 3 backup (before working memory, migrations 001-004) is still restorable with defaults.
-  const { '005': _workingMemory, ...format3Migrations } = migrations;
+  const { '005': _workingMemory, '006': _gym, ...format3Migrations } = migrations;
   const format3Payload = { format: 3, migrations: format3Migrations, projects: [project], courses: [course], course_groups: [],
     tasks: [{ ...task, course_id: id }], notes: [{ ...note, course_id: null }] };
   const { createHash: sha } = await import('node:crypto');
@@ -63,7 +63,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   // A backup written before courses existed (format 2, migrations 001-003) is still restorable:
   // what was added later takes its default. This is exactly the shape of the file saved on 2026-11-25.
   const { createHash } = await import('node:crypto');
-  const { '004': _newer, '005': _newest, ...olderMigrations } = migrations;
+  const { '004': _newer, '005': _newest, '006': _gymMigration, ...olderMigrations } = migrations;
   const olderPayload = { format: 2, migrations: olderMigrations, projects: [project], tasks: [task], notes: [note] };
   const older = { payload: olderPayload, sha256: createHash('sha256').update(JSON.stringify(olderPayload)).digest('hex') };
   const upgraded = await validateSnapshot(older);
@@ -177,7 +177,8 @@ test('OAuth secrets template is private, has a strong signing key and is never o
 test('later migrations are tracked by checksum and keep the projects snapshot format stable', async () => {
   const { laterMigrations } = await import('../scripts/database-ops.js');
   const migrations = await laterMigrations();
-  assert.deepEqual(migrations.map(migration => migration.version), ['002', '003', '004', '005']);
+  assert.deepEqual(migrations.map(migration => migration.version), ['002', '003', '004', '005', '006']);
+  assert.match(migrations.at(-1).sql, /CREATE TABLE gym_sets/);
   assert.match(migrations[0].sql, /CREATE TABLE oauth_grants/);
   assert.match(migrations[0].hash, /^[a-f0-9]{64}$/);
 });

@@ -22,7 +22,7 @@ await runSafely(async () => {
     if (command === 'migrate') {
       await migrate(client);
       await grantRuntime(client);
-      console.log('Migrations 001-005 and runtime table grants verified.');
+      console.log('Migrations 001-006 and runtime table grants verified.');
     } else if (command === 'backup') {
       const snapshot = await snapshotData(client);
       await mkdir('backups', { recursive: true, mode: 0o700 });
@@ -91,13 +91,32 @@ await runSafely(async () => {
           has_column_privilege(current_user,'public.projects','current_state','UPDATE') AS can_set_current_state,
           has_column_privilege(current_user,'public.notes','source_ref','UPDATE') AS can_set_provenance,
           NOT has_column_privilege(current_user,'public.notes','owner_id','UPDATE') AS note_owner_still_fixed,
-          has_table_privilege(current_user, 'public.oauth_grants','SELECT, INSERT, UPDATE') AS can_use_grants,
+          has_table_privilege(current_user, 'public.oauth_grants','SELECT, INSERT') AS can_use_grants,
+          has_column_privilege(current_user,'public.oauth_grants','refresh_hash','UPDATE') AS can_rotate_tokens,
+          NOT has_column_privilege(current_user,'public.oauth_grants','audience','UPDATE') AS grant_audience_fixed,
+          NOT has_column_privilege(current_user,'public.oauth_grants','owner_id','UPDATE') AS grant_owner_fixed,
+          has_table_privilege(current_user,'public.gym_exercises','SELECT, INSERT') AS can_use_gym_exercises,
+          has_table_privilege(current_user,'public.gym_templates','SELECT, INSERT') AS can_use_gym_templates,
+          has_table_privilege(current_user,'public.gym_workouts','SELECT, INSERT') AS can_use_gym_workouts,
+          has_table_privilege(current_user,'public.gym_sets','SELECT, INSERT') AS can_use_gym_sets,
+          has_column_privilege(current_user,'public.gym_sets','status','UPDATE') AS can_discard_gym_sets,
+          has_sequence_privilege(current_user,'public.gym_receive_seq','USAGE') AS can_mark_gym_receipt,
+          NOT has_column_privilege(current_user,'public.gym_workouts','owner_id','UPDATE') AS gym_workout_owner_fixed,
+          NOT has_column_privilege(current_user,'public.gym_sets','owner_id','UPDATE') AS gym_set_owner_fixed,
+          NOT has_column_privilege(current_user,'public.gym_sets','workout_id','UPDATE') AS gym_set_workout_fixed,
+          NOT has_column_privilege(current_user,'public.gym_exercises','owner_id','UPDATE') AS gym_exercise_owner_fixed,
+          NOT has_column_privilege(current_user,'public.gym_templates','owner_id','UPDATE') AS gym_template_owner_fixed,
+          NOT has_table_privilege(current_user,'public.gym_workouts','DELETE') AS no_gym_workout_delete,
+          NOT has_table_privilege(current_user,'public.gym_sets','DELETE') AS no_gym_set_delete,
+          NOT has_table_privilege(current_user,'public.gym_exercises','DELETE') AS no_gym_exercise_delete,
+          NOT has_table_privilege(current_user,'public.gym_templates','DELETE') AS no_gym_template_delete,
           NOT has_table_privilege(current_user,'public.oauth_grants','DELETE') AS no_grant_delete,
           NOT has_schema_privilege(current_user,'public','CREATE') AS no_ddl
           FROM pg_roles WHERE rolname=current_user`)).rows[0];
         if (!privileges || !Object.values(privileges).every(Boolean)) throw new Error('privileges_too_broad');
         await runtime.query('SELECT id FROM public.projects LIMIT 1');
         await runtime.query('SELECT id FROM public.oauth_grants LIMIT 1');
+        await runtime.query('SELECT id FROM public.gym_workouts LIMIT 1');
         console.log('Runtime connection and minimum permissions verified.');
       } finally { await runtime.end(); }
     }
