@@ -41,6 +41,47 @@ salut i fatiga com l'HRV), la disponibilitat de Google Calendar (amb el connecto
 D030) i les feines amb data de lliurament i el seu procés, guardades a Jarvis. Abast aprovat a
 D033 i contracte a [COACH](COACH.md). El resum del matí queda **aparcat**.
 
+## App de gimnàs (D034) — implementada i provada en local; NO desplegada; correccions de revisió en curs
+
+Document principal: [GYM_APP](GYM_APP.md). Fusionada a main el 2026-12-02 a petició de l'usuari,
+juntament amb D033. **No s'ha desplegat, no s'ha aplicat la migració 006 a Neon i no s'ha importat
+cap dada real.**
+
+**Implementat:** app «Jarvis Gym» a `apps/gym/` (sense BJJ, en anglès, sense cobertura primer),
+servida pel Worker a `/gym/` amb CSP estricta; API `POST /api/v1/gym/sync` i
+`GET /api/v1/gym/changes`; tokens limitats a l'app (G4); càlculs compartits (`src/gym-calc.js`,
+`src/gym-catalog.js`); tres eines MCP de lectura (`get_training_summary`,
+`get_exercise_history`, `list_workouts`; 26 eines amb les de Garmin); `npm run gym:import-hevy`
+(previsualitza per defecte); taules del gimnàs a còpia (format 5), exportació i purga.
+
+**Verificat en local (2026-12-02, dades sintètiques):** abans de fusionar D033, en una còpia
+neta: `npm test` 144/144 (3 execucions), `test:postgres` 4/4 i `test:ops` 1/1 (PostgreSQL 17
+local), `test:worker` 1/1, proves de l'app 93/93, lint i build correctes, i prova amb navegador
+(mida d'iPhone): entrenament complet, recàrrega a mig entrenament, mode sense xarxa i pantalla de
+consentiment. Després de fusionar D033: `npm test` 165/165, `test:worker` 1/1, app 93/93;
+`test:postgres` i `test:ops` **no repetides** després d'aquesta fusió. El CSV real de Hevy es
+llegeix sense errors en memòria (189 entrenaments, 2.163 sèries, 57 exercicis), sense escriure res.
+
+**Troballes de les revisions independents encara NO corregides a main** (correccions en curs a
+`feat/gym-fixes-server` i `feat/gym-fixes-app`): la purga mesura l'antiguitat amb el rellotge del
+mòbil (un mòbil compromès podria fer purgar un entrenament antic sense els 30 dies de marge); el
+consentiment es pot conduir des d'un script del mateix origen (no dona accés total, però sí al
+gimnàs); un caràcter mal format en una nota fa fallar tot un lot; una resposta `stale` pot deixar
+el mòbil desquadrat amb dos dispositius; un rellotge mal posat pot encallar un entrenament al
+mòbil; sèries buides afegides a un entrenament acabat compten com a fetes; restaurar en una BD
+nova trenca els cursors dels mòbils sense avís (arribarà com a migració 007).
+
+**No verificat:** iPhone real (instal·lació, inici de sessió des de l'app instal·lada, memòria
+persistent), GitHub real, Neon real (`sql.transaction`, `xid8`), router d'assets real de
+Cloudflare.
+
+**Pendent abans de desplegar:** fusionar les correccions; `test:postgres` i `test:ops`; còpia;
+`db:migrate` (006 i 007) **abans** del deploy, perquè el codi nou escriu `audience`;
+`npm run gym:build`; proves i, en una ordre separada, deploy; afegir
+`<worker>/gym/callback`… no cal a GitHub (el retorn de GitHub continua sent `/oauth/callback`).
+Documentació de detall (ARCHITECTURE, DATA_MODEL, contractes, SECURITY_PRIVACY, DEVELOPMENT,
+roadmap, registre d'aprenentatge) **pendent d'actualitzar**.
+
 ## Entrenador personal amb Garmin en directe (D033) — desplegat el 2026-12-02; prova amb Claude pendent
 
 Aprovat per l'usuari el 2026-12-02 (opció A, consulta en directe; «pots fer tot el que
