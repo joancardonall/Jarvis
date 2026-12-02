@@ -42,15 +42,21 @@ describe('local ↔ wire mapping', () => {
     expect(bench).toMatchObject({ muscleGroup: 'chest', secondaryMuscles: ['triceps'], restSeconds: 120, updatedAt: Date.parse('2026-12-02T16:30:00.000Z') })
     const { workout, sets } = workoutFromWire(validateWorkout(contract.workouts[0])!)
     expect(workout.templateId).toBeUndefined()
-    expect(sets.every((s) => s.done && s.workoutId === workout.id)).toBe(true)
-    expect(sets[1]).toMatchObject({ weight: 82.5, rpe: 9.5, kind: 'failure', completedAt: undefined })
+    expect(sets.every((s) => s.workoutId === workout.id)).toBe(true)
+    // `done` follows the server's completed_at: a set without it is kept but is not a done set.
+    expect(sets[0]).toMatchObject({ done: true })
+    expect(sets[1]).toMatchObject({ weight: 82.5, rpe: 9.5, kind: 'failure', completedAt: undefined, done: false })
   })
 
-  it('never uploads the in-progress workout or unchecked sets', () => {
+  it('never uploads the in-progress workout; an unchecked row never goes as completed and an empty one stays local', () => {
     const { workout, sets } = workoutFromWire(validateWorkout(contract.workouts[0])!)
     expect(workoutToWire({ ...workout, status: 'active' }, sets)).toBeNull()
-    const wire = workoutToWire(workout, [...sets, { ...sets[0], id: 'x', done: false }])
-    expect(wire!.sets.map((s) => s.id)).toEqual(sets.map((s) => s.id))
+    const empty = { ...sets[0], id: 'empty', done: false, completedAt: undefined, weight: undefined, reps: undefined, seconds: undefined }
+    const wire = workoutToWire(workout, [...sets, { ...sets[0], id: 'x', done: false, setNumber: 9 }, empty])
+    expect(wire!.sets.map((s) => s.id)).toEqual([...sets.map((s) => s.id), 'x'])
+    expect(wire!.sets.find((s) => s.id === 'x')!.completed_at).toBeNull()
+    // A set received without completed_at is sent back the same way (kept, never counted).
+    expect(wire!.sets[1].completed_at).toBeNull()
   })
 })
 
@@ -68,7 +74,7 @@ describe('validation of server data', () => {
     expect(validateExercise({ ...bench, status: 'deleted' })).toBeNull()
     const w = contract.workouts[0]
     expect(validateWorkout({ ...w, status: 'active' })).toBeNull()
-    expect(validateWorkout({ ...w, source: 'strong' })).toBeNull()
+    expect(validateWorkout({ ...w, source: 'other_app' })).toBeNull()
     expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], rpe: 7.3 }] })).toBeNull()
     expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], kind: 'dropset' }] })).toBeNull()
     expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], set_number: -1 }] })).toBeNull()

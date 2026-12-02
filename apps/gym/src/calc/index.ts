@@ -69,11 +69,11 @@ export const setE1rm = (set: Pick<WorkoutSet, 'weight' | 'reps' | 'kind'>, kind:
   calc.setE1rm(setValues(set), kind)
 
 /** Total kg × reps of completed non-warm-up sets. */
-export const volume = (sets: WorkoutSet[]): number => calc.volume(sets.map(setToWire))
+export const volume = (sets: WorkoutSet[]): number => calc.volume(sets.map((s) => setToWire(s)))
 
 /** The set shown as "best" of an exercise block: highest e1RM, else heaviest, else most reps. */
 export function bestSet(exercise: Exercise, sets: WorkoutSet[]): WorkoutSet | undefined {
-  const best = calc.bestSet(exerciseToWire(exercise), sets.map(setToWire))
+  const best = calc.bestSet(exerciseToWire(exercise), sets.map((s) => setToWire(s)))
   return best && sets.find((s) => s.id === best.id)
 }
 
