@@ -15,7 +15,7 @@ export function Gym() {
   const data = useGymData()
   const [range, setRange] = useState<RangeKey>('4W')
   const stats = useMemo(
-    () => (data ? gymStats(range, data.workouts, data.sets, data.exercises, data.prs) : undefined),
+    () => (data ? gymStats(range, data.workouts, data.sets, data.exercises) : undefined),
     [data, range],
   )
   const recentPRs = useMemo(() => (data ? [...data.prs].reverse().slice(0, 5) : []), [data])
