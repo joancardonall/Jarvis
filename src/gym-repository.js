@@ -177,6 +177,21 @@ export const LIST_GYM_EXERCISE_SETS = `
   ORDER BY w.started_at, s.workout_id, s.exercise_order, s.set_number, s.id
   LIMIT $3`;
 
+// Export (GET /api/v1/export, export_data): every row of the owner, discarded and archived ones
+// included, in a stable order (oldest training first) so a capped list keeps the oldest part.
+export const EXPORT_GYM = {
+  gym_exercises: `SELECT ${EXERCISE_COLUMNS} FROM gym_exercises WHERE owner_id = $1 ORDER BY lower(name), id LIMIT $2`,
+  gym_templates: `SELECT ${TEMPLATE_COLUMNS} FROM gym_templates WHERE owner_id = $1 ORDER BY lower(name), id LIMIT $2`,
+  gym_workouts: `SELECT ${WORKOUT_COLUMNS} FROM gym_workouts WHERE owner_id = $1 ORDER BY started_at, id LIMIT $2`,
+  gym_sets: `
+    SELECT s.id, s.workout_id, s.exercise_id, s.exercise_order, s.set_number, s.kind, s.weight_kg, s.reps, s.seconds,
+           s.rpe, s.notes, s.completed_at, s.status
+    FROM gym_sets s JOIN gym_workouts w ON w.id = s.workout_id AND w.owner_id = s.owner_id
+    WHERE s.owner_id = $1
+    ORDER BY w.started_at, s.workout_id, s.exercise_order, s.set_number, s.id
+    LIMIT $2`,
+};
+
 const json = value => (value === null || value === undefined ? null : JSON.stringify(value));
 
 // `run(text, values)` runs one statement; `transaction(statements, { readOnly })` runs a list of
@@ -228,6 +243,10 @@ export function gymOperations(run, transaction) {
     },
     listGymExerciseSets(owner, exerciseId, { limit }) {
       return query(LIST_GYM_EXERCISE_SETS, [owner, exerciseId, limit]);
+    },
+    exportGymTable(owner, table, limit) {
+      if (!Object.hasOwn(EXPORT_GYM, table)) throw new Error('unknown_table');
+      return query(EXPORT_GYM[table], [owner, limit]);
     },
   };
 }
