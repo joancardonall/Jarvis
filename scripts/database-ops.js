@@ -11,7 +11,7 @@ export async function migrationDefinition() {
 // Migrations applied after version 001, in order.
 const LATER_MIGRATIONS = [{ version: '002', file: '002_oauth_grants.sql' },
   { version: '003', file: '003_tasks_notes_summary.sql' }, { version: '004', file: '004_courses.sql' },
-  { version: '005', file: '005_working_memory.sql' }];
+  { version: '005', file: '005_working_memory.sql' }, { version: '006', file: '006_gym.sql' }];
 const withoutTransaction = sql => sql.replace(/^BEGIN;\s*/, '').replace(/COMMIT;\s*$/, '');
 
 export async function laterMigrations() {
@@ -64,7 +64,13 @@ async function applyMigrations(client) {
 export const RUNTIME_GRANTS = [
   `GRANT SELECT, INSERT, UPDATE (idempotency_key, name, description, status, priority, review_at,
      snoozed_until, updated_at, last_activity_at, current_state, current_state_updated_at) ON public.projects TO jarvis_runtime`,
-  'GRANT SELECT, INSERT, UPDATE ON public.oauth_grants TO jarvis_runtime',
+  // OAuth grants: only the columns the token flow changes. owner_id, the redirect and the audience
+  // (G4: 'gym' tokens are limited to the gym routes) are fixed when the connection is created, so
+  // not even a bug in the Worker could widen a gym connection to full access. Revoking the
+  // table-level privilege first also removes the broad grant applied before migration 006.
+  'REVOKE UPDATE ON public.oauth_grants FROM jarvis_runtime',
+  `GRANT SELECT, INSERT, UPDATE (code_used_at, access_hash, access_expires_at, refresh_hash, refresh_expires_at,
+     previous_refresh_hash, superseded_refresh_hash, refresh_rotated_at, revoked_at) ON public.oauth_grants TO jarvis_runtime`,
   `GRANT SELECT, INSERT, UPDATE (idempotency_key, title, notes, status, priority, due_date, project_id,
      course_id, completed_at, updated_at) ON public.tasks TO jarvis_runtime`,
   `GRANT SELECT, INSERT, UPDATE (idempotency_key, content, kind, status, updated_at, source_type, source_ref,
@@ -72,6 +78,17 @@ export const RUNTIME_GRANTS = [
   'GRANT SELECT, INSERT, UPDATE (status, attempts, updated_at) ON public.summary_runs TO jarvis_runtime',
   'GRANT SELECT, INSERT, UPDATE (idempotency_key, name, code, term, notes, status, updated_at) ON public.courses TO jarvis_runtime',
   'GRANT SELECT, INSERT, UPDATE (teacher, schedule, location, status, updated_at) ON public.course_groups TO jarvis_runtime',
+  // Gym (006). The receive marker columns change on every accepted version; ids, owner_id and the
+  // workout of a set never change.
+  'GRANT USAGE ON SEQUENCE public.gym_receive_seq TO jarvis_runtime',
+  `GRANT SELECT, INSERT, UPDATE (name, kind, muscle_group, secondary_muscles, rest_seconds, status, updated_at,
+     received_at, received_xid, received_seq) ON public.gym_exercises TO jarvis_runtime`,
+  `GRANT SELECT, INSERT, UPDATE (name, folder, exercises, status, updated_at, received_at, received_xid,
+     received_seq) ON public.gym_templates TO jarvis_runtime`,
+  `GRANT SELECT, INSERT, UPDATE (name, started_at, ended_at, template_id, notes, source, external_id, status,
+     updated_at, received_at, received_xid, received_seq) ON public.gym_workouts TO jarvis_runtime`,
+  `GRANT SELECT, INSERT, UPDATE (exercise_id, exercise_order, set_number, kind, weight_kg, reps, seconds, rpe, notes,
+     completed_at, status, received_at) ON public.gym_sets TO jarvis_runtime`,
 ];
 export async function grantRuntime(client) {
   for (const statement of RUNTIME_GRANTS) await client.query(statement);
