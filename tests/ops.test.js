@@ -302,6 +302,32 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     assert.ok(Object.values(repeat.erased).every(rows => rows === 0));
     assert.deepEqual(repeat.unlinked, { tasks: 0, notes: 0 });
     assert.deepEqual(repeat.kept, purged.kept);
+    // A gym token cannot shorten the grace period of D027: items discarded or archived "today" (the
+    // server clock) with an updated_at months in the past (the phone's clock, 1 ms after the stored
+    // version) are aged by received_at, so a 30-day purge run today keeps them.
+    const backdatedExercise = exercise({ name: 'Purge backdated exercise', updated_at: at(1) });
+    const backdatedTemplate = template(liveExercise.id, { updated_at: at(1) });
+    const backdatedWorkout = workout([set(liveExercise.id)], { started_at: at(24), ended_at: at(24, 11), updated_at: at(24, 11) });
+    await gymWriter.sync(ownerA, { exercises: [backdatedExercise], templates: [backdatedTemplate], workouts: [backdatedWorkout] });
+    const oneMsLater = value => new Date(Date.parse(value) + 1).toISOString();
+    const discardedToday = await gymWriter.sync(ownerA, {
+      exercises: [{ ...backdatedExercise, status: 'archived', updated_at: oneMsLater(backdatedExercise.updated_at) }],
+      templates: [{ ...backdatedTemplate, status: 'archived', updated_at: oneMsLater(backdatedTemplate.updated_at) }],
+      workouts: [{ ...backdatedWorkout, status: 'discarded', updated_at: oneMsLater(backdatedWorkout.updated_at) }] });
+    assert.deepEqual(discardedToday.accepted, { exercises: [backdatedExercise.id], templates: [backdatedTemplate.id],
+      workouts: [backdatedWorkout.id] });
+    assert.ok(Date.parse(backdatedWorkout.updated_at) < gymNow - 90 * 86400_000); // months older than the purge limit
+    const backdated = [['gym_exercises', backdatedExercise.id], ['gym_templates', backdatedTemplate.id],
+      ['gym_workouts', backdatedWorkout.id], ['gym_sets', backdatedWorkout.sets[0].id]];
+    const graced = await purgeDiscarded(migrator, { days: 30, confirm: true, now: new Date(gymNow) });
+    assert.deepEqual([graced.erased.gym_workouts, graced.erased.gym_sets, graced.erased.gym_templates, graced.erased.gym_exercises],
+      [0, 0, 0, 0]);
+    for (const [table, id] of backdated) assert.equal(await exists(table, id), true, `${table} ${id} kept`);
+    // Once their received_at is genuinely older than the limit, they are erased.
+    const aged = await purgeDiscarded(migrator, { days: 30, confirm: true, now: future });
+    assert.deepEqual([aged.erased.gym_workouts, aged.erased.gym_sets, aged.erased.gym_templates, aged.erased.gym_exercises],
+      [1, 1, 1, 1]);
+    for (const [table, id] of backdated) assert.equal(await exists(table, id), false, `${table} ${id} erased`);
     // The application keeps working after a purge.
     assert.equal((await services.overview(ownerA, { project_id: live.id })).open_tasks.length, 1);
   } finally {
