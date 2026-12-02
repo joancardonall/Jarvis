@@ -1,5 +1,7 @@
+import { db } from '../db/db'
 import type { Exercise, ID, Workout, WorkoutSet } from '../db/schema'
 import { bestSet as sharedBestSet, volume } from '../calc'
+import { finishedOnly } from './useGymData'
 
 export interface ExerciseBlock {
   exercise: Exercise
@@ -34,7 +36,20 @@ export function summarize(workout: Workout, sets: WorkoutSet[], exercises: Map<I
   }
 }
 
-/** The set Strong shows as "best": highest e1RM, else heaviest, else most reps. Warm-ups excluded (shared rule). */
+/** The History list: a summary of every finished workout, newest first. */
+export async function loadHistory(): Promise<WorkoutSummary[]> {
+  const [allWorkouts, allSets, exercises] = await Promise.all([db.workouts.toArray(), db.sets.toArray(), db.exercises.toArray()])
+  const { workouts, sets } = finishedOnly(allWorkouts, allSets)
+  const exMap = new Map(exercises.map((e) => [e.id, e]))
+  const byWorkout = new Map<string, WorkoutSet[]>()
+  for (const s of sets) byWorkout.set(s.workoutId, [...(byWorkout.get(s.workoutId) ?? []), s])
+  return workouts.map((w) => summarize(w, byWorkout.get(w.id) ?? [], exMap)).sort((a, b) => b.workout.startedAt - a.workout.startedAt)
+}
+
+/**
+ * The set shown as "best" of a block (shared rule, src/gym-calc.js): highest e1RM, else heaviest, else most reps.
+ * Warm-ups are left out, unless the block has only warm-ups: then the best of those is shown.
+ */
 export function bestSet(block: ExerciseBlock): WorkoutSet | undefined {
   return sharedBestSet(block.exercise, block.sets)
 }
