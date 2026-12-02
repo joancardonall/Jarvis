@@ -1,0 +1,18 @@
+# Cloudflare static-assets headers for the gym app. Copied to dist/_headers by the build (vite.config.ts).
+# CSP: only our own origin, no inline scripts, no eval, no third-party anything (fonts are bundled).
+# React sets inline styles through the CSSOM (element.style), which style-src does not restrict, so no
+# 'unsafe-inline' is needed. Referrer-Policy is same-origin (not no-referrer) because with no-referrer the
+# browser sends "Origin: null" on our same-origin POSTs and the server rejects them.
+/gym/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  X-Frame-Options: DENY
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), screen-wake-lock=(self)
+
+/gym/sw.js
+  Cache-Control: no-cache
+
+/gym/assets/*
+  Cache-Control: public, max-age=31536000, immutable
