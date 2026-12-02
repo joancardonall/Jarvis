@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
 import { provision, applyRoles } from '../scripts/provision.js';
-import { migrate, grantRuntime, snapshotData, restoreData, snapshotRows, purgeDiscarded, listConnections,
+import { migrate, grantRuntime, RUNTIME_PRIVILEGE_CHECK, snapshotData, restoreData, snapshotRows, purgeDiscarded, listConnections,
   revokeConnections } from '../scripts/database-ops.js';
 import { createHash } from 'node:crypto';
 import { CREATE_PROJECT, GET_PROJECT, createValues, grantOperations } from '../src/repository.js';
@@ -10,6 +10,8 @@ import { domainOperations } from '../src/domain-repository.js';
 import { createServices } from '../src/services.js';
 import { exerciseDomainStorage } from './domain-storage.js';
 import { exerciseGrantStorage } from './grant-storage.js';
+import { gymOperations } from '../src/gym-repository.js';
+import { exerciseGymStorage, pgTransaction } from './gym-storage.js';
 import { ownerA, ownerB } from './helpers.js';
 
 const target = process.env.OPS_TEST_ADMIN_URL;
@@ -30,10 +32,17 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     await migrate(migrator);
     await migrate(migrator); // checksum ledger makes a repeated invocation safe
     assert.deepEqual((await migrator.query('SELECT version FROM jarvis_migrations ORDER BY version')).rows.map(row => row.version),
-      ['001', '002', '003', '004', '005']);
+      ['001', '002', '003', '004', '005', '006']);
     await grantRuntime(migrator);
+    // A database migrated before 006 had UPDATE on the whole oauth_grants table: granting again
+    // narrows it to the token columns (checked by the negative permissions below).
+    await migrator.query('GRANT SELECT, INSERT, UPDATE ON public.oauth_grants TO jarvis_runtime');
     await grantRuntime(migrator);
     await runtime.connect();
+    // Exactly the query `npm run db:verify` runs as the runtime role: every check must be true.
+    const privileges = (await runtime.query(RUNTIME_PRIVILEGE_CHECK)).rows[0];
+    assert.deepEqual(Object.entries(privileges).filter(([, value]) => value !== true), []);
+    assert.ok(Object.keys(privileges).length >= 45);
 
     // Everything the Worker does must work with the runtime role's privileges, and nothing more.
     const run = async (text, values) => (await runtime.query(text, values)).rows;
@@ -44,6 +53,10 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       name, description, idempotency_key: null, request_hash: 'a'.repeat(64) });
     await exerciseDomainStorage(repository, createProject, ownerA, ownerB);
     await exerciseGrantStorage(repository, ownerA);
+    // The gym sync, with its explicit transactions, works with exactly the runtime privileges.
+    const gymStorage = gymOperations(run, pgTransaction(async () => ({ client: runtime, release() {} })));
+    await exerciseGymStorage(gymStorage, ownerA, ownerB);
+    assert.ok(Number((await migrator.query("SELECT count(*) FROM gym_sets WHERE status = 'discarded'")).rows[0].count) >= 1);
     const services = createServices(repository);
     const first = await services.projects.create(ownerA, { name: 'Synthetic operations proof', idempotency_key: 'restore-key' });
     assert.equal((await services.projects.create(ownerA, { name: 'Synthetic operations proof', idempotency_key: 'restore-key' })).id, first.id);
@@ -60,7 +73,17 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       `UPDATE projects SET owner_id='${ownerB}'`, `UPDATE tasks SET owner_id='${ownerB}'`,
       `UPDATE notes SET owner_id='${ownerB}'`, "UPDATE projects SET request_hash=request_hash",
       "UPDATE tasks SET created_at=now()", 'SELECT * FROM jarvis_migrations', 'ALTER TABLE tasks ADD COLUMN x int',
-      'DROP TABLE notes']) {
+      'DROP TABLE notes',
+      // Gym (006): never delete, never change owner, ids or the workout of a set.
+      'DELETE FROM gym_exercises', 'DELETE FROM gym_templates', 'DELETE FROM gym_workouts', 'DELETE FROM gym_sets',
+      'TRUNCATE gym_sets', `UPDATE gym_exercises SET owner_id='${ownerB}'`, `UPDATE gym_templates SET owner_id='${ownerB}'`,
+      `UPDATE gym_workouts SET owner_id='${ownerB}'`, `UPDATE gym_sets SET owner_id='${ownerB}'`, 'UPDATE gym_sets SET workout_id=workout_id',
+      'UPDATE gym_sets SET id=id', 'UPDATE gym_workouts SET id=id', 'UPDATE gym_exercises SET id=id',
+      "SELECT setval('gym_receive_seq', 1)", 'ALTER SEQUENCE gym_receive_seq RESTART', 'DROP TABLE gym_sets',
+      // OAuth (narrowed in 006): who owns a connection and what it may reach are fixed at creation.
+      "UPDATE oauth_grants SET audience='full'", `UPDATE oauth_grants SET owner_id='${ownerB}'`,
+      'UPDATE oauth_grants SET redirect_uri=redirect_uri', 'UPDATE oauth_grants SET client_hash=client_hash',
+      'UPDATE oauth_grants SET code_hash=code_hash', 'UPDATE oauth_grants SET id=id']) {
       await assert.rejects(runtime.query(query), { code: '42501' }, query);
     }
     const roles = await migrator.query("SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname='jarvis_runtime'");

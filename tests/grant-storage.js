@@ -93,7 +93,7 @@ export async function exerciseGrantStorage(storage, owner) {
   // Audience (decision G4): 'full' unless the server creates the connection as 'gym'; renewals
   // update the same row, so the audience never changes.
   assert.equal((await storage.findGrantByAccess(step('89', 0).access_hash, at(502))).audience, 'full');
-  const gym = { ...grant, id: crypto.randomUUID(), code_hash: hash('2'), audience: 'gym', redirect_uri: 'https://jarvis.example/gym/callback' };
+  const gym = { ...grant, id: crypto.randomUUID(), code_hash: hash('2'), audience: 'gym' };
   await storage.createGrant(gym);
   const gymSet = (letter, from) => ({ ...set('00', from), access_hash: letter.repeat(61) + 'ccc', refresh_hash: letter.repeat(61) + 'ddd' });
   assert.equal(await storage.redeemCode(gym.code_hash, gymSet('1', 10), at(10)), true);
