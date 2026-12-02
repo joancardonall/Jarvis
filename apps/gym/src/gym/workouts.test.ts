@@ -111,8 +111,10 @@ describe('workout lifecycle and the outbox', () => {
     const w = await db.workouts.get('done1')
     expect(w!.updatedAt).toBeGreaterThan(1000)
     expect((await db.outbox.get('workout:done1'))?.rev).toBe(2)
-    // Sets added to a finished workout count as completed.
-    expect((await db.sets.where('workoutId').equals('done1').toArray()).every((s) => s.done)).toBe(true)
+    // A set added to a finished workout is an empty, not-done row until it gets values (see the fixes suite).
+    const added = (await db.sets.where('workoutId').equals('done1').toArray()).find((s) => s.id !== 's1')!
+    expect(added.done).toBe(false)
+    expect(added.completedAt).toBeUndefined()
   })
 
   it('delete marks a finished workout discarded (never removed) and enqueues it', async () => {
@@ -152,11 +154,12 @@ describe('exercises and templates', () => {
 
 // Regressions found by the end-to-end contract test against the real Worker (src/integration/).
 describe('values always within what the server accepts', () => {
-  it('a set added to a finished workout is done AND has a completion time (completed_at is what counts)', async () => {
+  it('a set added to a finished workout becomes done with a completion time once it has reps (completed_at is what counts)', async () => {
     await db.workouts.add(workout('w', 1_000))
     await addSet('w', 0, 'B')
     const [added] = await db.sets.toArray()
-    expect(added).toMatchObject({ done: true, completedAt: 1_000 + 3_600_000 })
+    await updateSet(added.id, { weight: 60, reps: 8 })
+    expect(await db.sets.get(added.id)).toMatchObject({ done: true, completedAt: 1_000 + 3_600_000 })
   })
 
   it('clamps typed values to the server ranges instead of producing a workout the server would refuse', async () => {

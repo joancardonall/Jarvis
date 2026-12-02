@@ -1,12 +1,13 @@
 // Workouts and their sets. The in-progress workout (`status: 'active'`) lives only on this phone and never enters
 // the outbox; "Finish" turns it into `done` and enqueues the whole workout with its sets. Finished workouts stay
-// editable: every edit sets `updatedAt = now` and enqueues them again.
+// editable: every edit gives them a newer `updatedAt` (see nextUpdatedAt) and enqueues them again.
 
 import { db, newId } from '../db/db'
 import {
   META_ACTIVE_REST,
   META_ACTIVE_WORKOUT,
   type ActiveRest,
+  type ExerciseKind,
   type ID,
   type SetKind,
   type Template,
@@ -14,6 +15,7 @@ import {
   type WorkoutSet,
 } from '../db/schema'
 import { nameKey } from '../lib/exerciseCatalog'
+import { nextUpdatedAt } from '../sync/clock'
 import { enqueue } from '../sync/outbox'
 import { MAX_TEMPLATE_EXERCISES, MAX_TEMPLATE_SETS, SET_LIMITS } from '../sync/wire'
 
@@ -28,7 +30,7 @@ export async function getActiveWorkoutId(): Promise<ID | undefined> {
 async function touchWorkout(workoutId: ID, now = Date.now()): Promise<void> {
   const w = await db.workouts.get(workoutId)
   if (!w || w.status === 'active') return
-  await db.workouts.update(workoutId, { updatedAt: now })
+  await db.workouts.update(workoutId, { updatedAt: nextUpdatedAt(w.updatedAt, now) })
   await enqueue('workout', workoutId, now)
 }
 
@@ -96,15 +98,21 @@ async function exerciseSets(workoutId: ID, exerciseOrder: number) {
 }
 
 /**
- * Sets added to a finished workout count as done straight away: a finished workout only holds completed sets.
- * They also get a completion time, because for the server and the shared calculations (src/gym-calc.js) a set is
- * done only when `completed_at` is set. Returns undefined for the in-progress workout (sets start unchecked).
+ * Whether a set holds what its exercise kind needs to count as a done set: seconds for `duration`, reps for every
+ * other kind (weight alone is not a set). With an unknown kind, reps or seconds.
  */
-async function completionFor(workoutId: ID): Promise<{ done: boolean; completedAt?: number }> {
-  const w = await db.workouts.get(workoutId)
-  if (!w || w.status === 'active') return { done: false }
-  return { done: true, completedAt: w.endedAt ?? Date.now() }
+export function hasRequiredValues(set: Pick<WorkoutSet, 'reps' | 'seconds'>, kind: ExerciseKind | undefined): boolean {
+  const reps = (set.reps ?? 0) > 0
+  const seconds = (set.seconds ?? 0) > 0
+  if (kind === 'duration') return seconds
+  return kind === undefined ? reps || seconds : reps
 }
+
+/**
+ * Completion time of a set edited into a finished workout: the workout's end. For the server and the shared
+ * calculations (src/gym-calc.js) a set counts only when `completed_at` is set.
+ */
+const completionTimeOf = (w: Workout): number => w.endedAt ?? w.startedAt
 
 /** Keeps a typed value inside the range the server accepts (a typo such as 10000 kg would block the upload). */
 function clampSetValue(value: number | undefined, { min, max }: { min: number; max: number }): number | undefined {
@@ -117,9 +125,10 @@ export async function addExercise(workoutId: ID, exerciseId: ID): Promise<void> 
     const order = all.length ? Math.max(...all.map((s) => s.exerciseOrder)) + 1 : 0
     const prev = await previousSets(exerciseId, workoutId)
     const kinds: SetKind[] = prev.length ? prev.map((s) => s.kind ?? 'normal') : ['normal']
-    const completion = await completionFor(workoutId)
+    // New rows start empty and unchecked, also in a finished workout: they become done sets only once they hold
+    // values (updateSet). Empty rows are never uploaded and are dropped when the editor closes (dropEmptySets).
     await db.sets.bulkAdd(
-      kinds.map((kind, i) => ({ id: newId(), workoutId, exerciseId, exerciseOrder: order, setNumber: i + 1, kind, ...completion })),
+      kinds.map((kind, i) => ({ id: newId(), workoutId, exerciseId, exerciseOrder: order, setNumber: i + 1, kind, done: false })),
     )
     await touchWorkout(workoutId)
   })
@@ -135,7 +144,7 @@ export async function addSet(workoutId: ID, exerciseOrder: number, exerciseId: I
       exerciseOrder,
       setNumber: (sets.at(-1)?.setNumber ?? 0) + 1,
       kind: 'normal',
-      ...(await completionFor(workoutId)),
+      done: false,
     })
     await touchWorkout(workoutId)
   })
@@ -217,8 +226,54 @@ export async function updateSet(setId: ID, patch: SetPatch): Promise<void> {
     if ('weight' in patch) safe.weight = clampSetValue(patch.weight, SET_LIMITS.weightKg)
     if ('reps' in patch) safe.reps = clampSetValue(patch.reps, SET_LIMITS.reps)
     if ('seconds' in patch) safe.seconds = clampSetValue(patch.seconds, SET_LIMITS.seconds)
-    await db.sets.update(setId, safe)
+    const w = await db.workouts.get(set.workoutId)
+    let done: Pick<WorkoutSet, 'done' | 'completedAt'> | undefined
+    if (w && w.status !== 'active') {
+      // In a finished workout there is no checkbox: a row is a done set exactly when it holds the values its
+      // exercise needs. Clearing the required value of a done set makes it a not-done row again.
+      const ok = hasRequiredValues({ ...set, ...safe }, (await db.exercises.get(set.exerciseId))?.kind)
+      if (ok && !set.done) done = { done: true, completedAt: completionTimeOf(w) }
+      else if (!ok && set.done && ('reps' in patch || 'seconds' in patch)) done = { done: false, completedAt: undefined }
+    }
+    await db.sets.update(setId, { ...safe, ...done })
     await touchWorkout(set.workoutId)
+  })
+}
+
+/**
+ * Called when the editor of a finished workout closes: drops the rows that never got a value (e.g. the rows
+ * "Add exercise" copies from last time and the user did not fill). They were never uploaded. Rows that hold some
+ * value are kept. Like `finishWorkout`, the remaining sets are renumbered without gaps.
+ */
+export async function dropEmptySets(workoutId: ID): Promise<number> {
+  return db.transaction('rw', editTables(), async () => {
+    const w = await db.workouts.get(workoutId)
+    if (!w || w.status === 'active') return 0
+    const all = await db.sets.where('workoutId').equals(workoutId).toArray()
+    const empty = all.filter((s) => !s.done && s.weight === undefined && s.reps === undefined && s.seconds === undefined)
+    if (!empty.length) return 0
+    await db.sets.bulkDelete(empty.map((s) => s.id))
+    const gone = new Set(empty.map((s) => s.id))
+    const counters = new Map<number, number>()
+    let renumbered = false
+    for (const s of all.filter((x) => !gone.has(x.id)).sort((a, b) => a.exerciseOrder - b.exerciseOrder || a.setNumber - b.setNumber)) {
+      const n = (counters.get(s.exerciseOrder) ?? 0) + 1
+      counters.set(s.exerciseOrder, n)
+      if (n !== s.setNumber) {
+        await db.sets.update(s.id, { setNumber: n })
+        renumbered = true
+      }
+    }
+    // An exercise block left without rows leaves a gap in the exercise order; close it too.
+    const orders = [...counters.keys()].sort((a, b) => a - b)
+    for (const [i, o] of orders.entries()) {
+      if (i === o) continue
+      await db.sets.where('workoutId').equals(workoutId).filter((s) => s.exerciseOrder === o).modify({ exerciseOrder: i })
+      renumbered = true
+    }
+    // Only numbering changes reach the server; the dropped rows themselves were never sent.
+    if (renumbered) await touchWorkout(workoutId)
+    return empty.length
   })
 }
 
@@ -277,9 +332,12 @@ export async function finishWorkout(workoutId: ID): Promise<'saved' | 'discarded
     await db.sets.bulkDelete(sets.filter((s) => !s.done).map((s) => s.id))
     await db.meta.bulkDelete([META_ACTIVE_WORKOUT, META_ACTIVE_REST])
     const now = Date.now()
+    const current = await db.workouts.get(workoutId)
+    const startedAt = current?.startedAt ?? now
+    const updatedAt = nextUpdatedAt(current?.updatedAt, now)
     const kept = sets.filter((s) => s.done)
     if (!kept.length) {
-      await db.workouts.update(workoutId, { status: 'discarded', endedAt: now, updatedAt: now })
+      await db.workouts.update(workoutId, { status: 'discarded', endedAt: Math.max(now, startedAt), updatedAt })
       return 'discarded'
     }
     // Close gaps left by removed exercises/sets.
@@ -293,8 +351,12 @@ export async function finishWorkout(workoutId: ID): Promise<'saved' | 'discarded
       if (o !== s.exerciseOrder || n !== s.setNumber) await db.sets.update(s.id, { exerciseOrder: o, setNumber: n })
     }
     // The title can be cleared while training; the server needs a non-blank name.
-    const name = (await db.workouts.get(workoutId))?.name.trim() ? undefined : 'Workout'
-    await db.workouts.update(workoutId, { endedAt: now, status: 'done', updatedAt: now, ...(name ? { name } : {}) })
+    const name = current?.name.trim() ? undefined : 'Workout'
+    // If the clock was corrected backwards during the session, "now" can be before the start or before sets
+    // that were ticked earlier. The server refuses a workout that ends before it starts, so the end is never
+    // earlier than the start or than the last completed set.
+    const endedAt = Math.max(now, startedAt, ...kept.map((s) => s.completedAt ?? startedAt))
+    await db.workouts.update(workoutId, { endedAt, status: 'done', updatedAt, ...(name ? { name } : {}) })
     await enqueue('workout', workoutId, now)
     return 'saved'
   })
@@ -305,7 +367,12 @@ export async function cancelWorkout(workoutId: ID): Promise<void> {
   await db.transaction('rw', editTables(), async () => {
     await db.sets.where('workoutId').equals(workoutId).delete()
     const now = Date.now()
-    await db.workouts.update(workoutId, { status: 'discarded', endedAt: now, updatedAt: now })
+    const w = await db.workouts.get(workoutId)
+    await db.workouts.update(workoutId, {
+      status: 'discarded',
+      endedAt: Math.max(now, w?.startedAt ?? now),
+      updatedAt: nextUpdatedAt(w?.updatedAt, now),
+    })
     await db.meta.bulkDelete([META_ACTIVE_WORKOUT, META_ACTIVE_REST])
   })
 }
@@ -316,7 +383,7 @@ export async function discardWorkout(workoutId: ID): Promise<void> {
     const w = await db.workouts.get(workoutId)
     if (!w || w.status !== 'done') return
     const now = Date.now()
-    await db.workouts.update(workoutId, { status: 'discarded', updatedAt: now })
+    await db.workouts.update(workoutId, { status: 'discarded', updatedAt: nextUpdatedAt(w.updatedAt, now) })
     await enqueue('workout', workoutId, now)
   })
 }
@@ -328,7 +395,7 @@ export async function saveWorkoutAsTemplate(workoutId: ID): Promise<ID> {
     const sets = await db.sets.where('workoutId').equals(workoutId).toArray()
     const byOrder = new Map<number, { exerciseId: ID; sets: number }>()
     for (const s of sets) {
-      if (s.kind === 'warmup' || s.kind === 'drop') continue
+      if (!s.done || s.kind === 'warmup' || s.kind === 'drop') continue
       const cur = byOrder.get(s.exerciseOrder) ?? { exerciseId: s.exerciseId, sets: 0 }
       cur.sets++
       byOrder.set(s.exerciseOrder, cur)
