@@ -115,21 +115,44 @@ test('idempotency: the same batch twice changes nothing the second time', async 
 });
 
 test('changes: opaque cursor, limits and invalid cursors', async () => {
-  const gym = createGymService(memoryRepository(), () => gymNow);
+  const repository = memoryRepository();
+  const gym = createGymService(repository, () => gymNow);
   const start = await gym.changes(ownerA);
   assert.deepEqual([start.exercises, start.templates, start.workouts, start.has_more], [[], [], [], false]);
   assert.equal(start.server_time, new Date(gymNow).toISOString());
-  assert.deepEqual(decodeCursor(start.next_cursor), { xid: '0', seq: '0' });
-  assert.deepEqual(decodeCursor(encodeCursor({ xid: '18446744073709551615', seq: '9223372036854775807' })),
-    { xid: '18446744073709551615', seq: '9223372036854775807' });
-  for (const cursor of ['', 'not base64!', 'x'.repeat(81), encodeCursor({ xid: '18446744073709551616', seq: '1' }),
-    encodeCursor({ xid: '1', seq: '9223372036854775808' }), encodeCursor({ xid: '01', seq: '1' }), encodeCursor({ xid: '-1', seq: '1' }),
-    btoa('v2.1.1'), btoa('v1.1'), btoa('v1.1.1.1'), btoa('{"xid":1}'), 'A']) {
+  // v2: the cursor carries this database's identifier (migration 007) besides the position.
+  const { epoch } = decodeCursor(start.next_cursor);
+  assert.match(epoch, /^[0-9a-f]{32}$/);
+  assert.deepEqual(decodeCursor(start.next_cursor), { epoch, xid: '0', seq: '0' });
+  assert.deepEqual(decodeCursor(encodeCursor({ epoch, xid: '18446744073709551615', seq: '9223372036854775807' })),
+    { epoch, xid: '18446744073709551615', seq: '9223372036854775807' });
+  const v2 = text => btoa(text).replaceAll('=', '');
+  for (const cursor of ['', 'not base64!', 'x'.repeat(161), encodeCursor({ epoch, xid: '18446744073709551616', seq: '1' }),
+    encodeCursor({ epoch, xid: '1', seq: '9223372036854775808' }), encodeCursor({ epoch, xid: '01', seq: '1' }),
+    encodeCursor({ epoch, xid: '-1', seq: '1' }), v2(`v2.${epoch.slice(1)}.1.1`), v2(`v2.${epoch.toUpperCase()}.1.1`),
+    v2('v2.1.1'), v2(`v2.${epoch}.1`), v2(`v2.${epoch}.1.1.1`), v2(`v3.${epoch}.1.1`),
+    // Version 1 (no database identifier) is no longer accepted: the app starts again from the beginning.
+    btoa('v1.1.1'), btoa('v1.0.0'), btoa('v1.1'), btoa('{"xid":1}'), 'A']) {
     await assert.rejects(gym.changes(ownerA, { cursor }), { status: 422, code: 'invalid_cursor' }, cursor);
   }
   for (const query of [{ limit: 0 }, { limit: 201 }, { limit: '10' }, { since: 'x' }]) {
     await assert.rejects(gym.changes(ownerA, query), { status: 422, code: 'invalid_gym_changes' });
   }
+
+  // A cursor of ANOTHER database (e.g. the one a backup came from, before a restore) is refused even
+  // when its position looks valid, and a fresh pull returns everything.
+  const bench = exercise();
+  await gym.sync(ownerA, { exercises: [bench] });
+  const old = createGymService(memoryRepository(), () => gymNow);
+  await old.sync(ownerA, { exercises: [exercise(), exercise(), exercise()] });
+  const foreign = (await allChanges(old, ownerA)).cursor; // a higher position in the other database
+  assert.notEqual(decodeCursor(foreign).epoch, epoch);
+  await assert.rejects(gym.changes(ownerA, { cursor: foreign }), { status: 422, code: 'invalid_cursor' });
+  await assert.rejects(gym.changes(ownerA, { cursor: encodeCursor({ ...decodeCursor(foreign), xid: '0', seq: '0' }) }),
+    { status: 422, code: 'invalid_cursor' });
+  assert.deepEqual((await allChanges(gym, ownerA)).items.map(entry => entry.item.id), [bench.id]);
+  // The same database's own cursor keeps working.
+  assert.deepEqual((await gym.changes(ownerA, { cursor: start.next_cursor })).exercises.map(item => item.id), [bench.id]);
 });
 
 test('coach read methods validate their filters', async () => {

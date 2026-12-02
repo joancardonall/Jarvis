@@ -143,6 +143,8 @@ export const gymChangesQuery = (table, columns) => `
   WHERE ${AFTER_CURSOR}
   ORDER BY received_xid, received_seq
   LIMIT $4`;
+// The random identifier of this database (migration 007, one row), written into every cursor.
+export const GYM_SYNC_EPOCH = 'SELECT epoch::text AS epoch FROM gym_sync_epoch';
 // Active sets of the workouts that the workouts query of the same page can return.
 export const GYM_CHANGES_SETS = `
   SELECT ${SET_COLUMNS} FROM gym_sets
@@ -224,17 +226,20 @@ export function gymOperations(run, transaction) {
       const results = await atomically(items);
       return items.map((item, index) => ({ type: item.type, id: item.id, outcome: results[index][0].outcome }));
     },
-    // One page of changes after `after` ({ xid, seq } as decimal text). All four reads share one
-    // snapshot (repeatable read), so the sets match the workouts returned with them.
+    // One page of changes after `after` ({ xid, seq } as decimal text). All the reads share one
+    // snapshot (repeatable read), so the sets match the workouts returned with them. `epoch` is the
+    // identifier of this database (migration 007) that the cursor carries.
     async gymChanges(owner, { after, limit }) {
       const values = [owner, after.xid, after.seq, limit];
-      const [exercises, templates, workouts, sets] = await atomically([
+      const [epochRows, exercises, templates, workouts, sets] = await atomically([
+        { text: GYM_SYNC_EPOCH, values: [] },
         { text: gymChangesQuery('gym_exercises', EXERCISE_COLUMNS), values },
         { text: gymChangesQuery('gym_templates', TEMPLATE_COLUMNS), values },
         { text: gymChangesQuery('gym_workouts', WORKOUT_COLUMNS), values },
         { text: GYM_CHANGES_SETS, values },
       ], { readOnly: true });
-      return { exercises, templates, workouts, sets };
+      if (epochRows.length !== 1) throw new Error('gym_sync_epoch_missing');
+      return { epoch: epochRows[0].epoch, exercises, templates, workouts, sets };
     },
     listGymWorkouts(owner, { from, to, status = 'done', limit, newestFirst = false }) {
       return query(newestFirst ? LIST_GYM_WORKOUTS_NEWEST : LIST_GYM_WORKOUTS, [owner, from, to, status, limit]);

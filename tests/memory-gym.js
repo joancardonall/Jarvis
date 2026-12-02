@@ -9,6 +9,8 @@ export function memoryGym() {
   // Everything is committed at once here, so every row is always final (no running transactions).
   let xid = 100n;
   let seq = 0n;
+  // Like migration 007: every simulated database has its own random identifier.
+  const epoch = crypto.randomUUID();
   const time = value => new Date(value).getTime();
   const own = (list, owner, id) => list.find(row => row.id === id && row.owner_id === owner);
   const mark = (row, now, txid) => Object.assign(row, { received_at: now, cursor_xid: String(txid), cursor_seq: String(++seq) });
@@ -89,6 +91,7 @@ export function memoryGym() {
       const changedWorkouts = page(workouts, owner, after, limit);
       const ids = new Set(changedWorkouts.map(row => row.id));
       return {
+        epoch,
         exercises: copy(page(exercises, owner, after, limit)),
         templates: copy(page(templates, owner, after, limit)),
         workouts: copy(changedWorkouts),
