@@ -111,6 +111,21 @@ export function memoryGym() {
       return copy(exercises.filter(row => row.owner_id === owner && (status === null || row.status === status))
         .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)).slice(0, limit));
     },
+    async exportGymTable(owner, table, limit) {
+      const byName = (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id);
+      const started = new Map(workouts.map(row => [row.id, time(row.started_at)]));
+      const sorted = {
+        gym_exercises: () => exercises.filter(row => row.owner_id === owner).sort(byName),
+        gym_templates: () => templates.filter(row => row.owner_id === owner).sort(byName),
+        gym_workouts: () => workouts.filter(row => row.owner_id === owner)
+          .sort((a, b) => time(a.started_at) - time(b.started_at) || a.id.localeCompare(b.id)),
+        gym_sets: () => sets.filter(row => row.owner_id === owner)
+          .sort((a, b) => started.get(a.workout_id) - started.get(b.workout_id) || a.workout_id.localeCompare(b.workout_id) ||
+            a.exercise_order - b.exercise_order || a.set_number - b.set_number || a.id.localeCompare(b.id)),
+      }[table];
+      if (!sorted) throw new Error('unknown_table');
+      return copy(sorted().slice(0, limit));
+    },
     async listGymExerciseSets(owner, exerciseId, { limit }) {
       const started = new Map(workouts.filter(row => row.owner_id === owner && row.status === 'done')
         .map(row => [row.id, row.started_at]));

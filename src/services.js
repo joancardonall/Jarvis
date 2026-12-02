@@ -3,13 +3,21 @@ import { createTaskService, taskView } from './tasks.js';
 import { createNoteService, noteView } from './notes.js';
 import { createCourseService, courseView, groupView } from './courses.js';
 import { createSummaryService } from './summary.js';
-import { createGymService } from './gym.js';
+import { createGymService, exerciseView, setView, templateView, workoutView } from './gym.js';
 import { parse } from './validation.js';
 
 // Kept small enough for one response of the database driver and of an MCP client.
 const EXPORT_LIMIT = 1000;
 const RECENT_UPDATES = 5;
 const EXPORT_VIEWS = { projects: projectView, tasks: taskView, notes: noteView, courses: courseView, course_groups: groupView };
+// Gym rows are small and many (one per set), so sets and workouts get higher caps: about 20,000
+// sets (~5 MB of JSON) is years of training. Sets are flat, with their workout and status.
+const GYM_EXPORT = {
+  gym_exercises: { view: exerciseView, cap: EXPORT_LIMIT },
+  gym_templates: { view: templateView, cap: EXPORT_LIMIT },
+  gym_workouts: { view: row => { const { sets: _sets, ...view } = workoutView(row); return view; }, cap: 5000 },
+  gym_sets: { view: row => ({ ...setView(row), workout_id: row.workout_id, status: row.status }), cap: 20000 },
+};
 
 // Builds every domain service on top of one repository. API and MCP both call these services
 // directly, so the two transports can never disagree about rules or ownership.
@@ -41,11 +49,20 @@ export function createServices(repository, clock = Date.now) {
     // items, in the same public form the other operations return.
     async exportData(owner) {
       const result = { exported_at: new Date(clock()).toISOString(), truncated: false };
+      // truncated_tables names every list that was cut at its cap, so a partial export is never
+      // mistaken for a complete one.
+      result.truncated_tables = [];
       for (const [table, view] of Object.entries(EXPORT_VIEWS)) {
         const rows = await repository.exportTable(owner, table, EXPORT_LIMIT + 1);
-        if (rows.length > EXPORT_LIMIT) result.truncated = true;
+        if (rows.length > EXPORT_LIMIT) result.truncated_tables.push(table);
         result[table] = rows.slice(0, EXPORT_LIMIT).map(view);
       }
+      for (const [table, { view, cap }] of Object.entries(GYM_EXPORT)) {
+        const rows = await repository.exportGymTable(owner, table, cap + 1);
+        if (rows.length > cap) result.truncated_tables.push(table);
+        result[table] = rows.slice(0, cap).map(view);
+      }
+      result.truncated = result.truncated_tables.length > 0;
       return result;
     },
   };
