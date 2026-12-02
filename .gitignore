@@ -56,3 +56,6 @@ workout_data.csv
 # Gym app (apps/gym)
 apps/gym/node_modules/
 apps/gym/dist/
+
+# Claude Code agent worktrees
+.claude/worktrees/
