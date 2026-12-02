@@ -588,7 +588,7 @@ funciona igual que abans.
    npm run db:verify
    ```
 
-   *Resultat:* `Migrations 001-005 and runtime table grants verified.` i `Runtime connection and
+   *Resultat (amb el codi de D031; amb el de D034 el missatge diu `001-007`):* `Migrations 001-005 and runtime table grants verified.` i `Runtime connection and
    minimum permissions verified.` *Si falla:* `migration_mismatch` vol dir que un fitxer de
    migració ja aplicat ha canviat; no continuïs.
 3. **Prova contra Neon des de Node** (sense Worker públic): `npm run dev:verify-neon`. Comprova
@@ -848,6 +848,139 @@ Fonts oficials consultades: [Claude Code MCP](https://code.claude.com/docs/en/mc
 [desplegament i secrets](https://developers.cloudflare.com/workers/wrangler/commands/workers/)
 i [subdomini Workers](https://developers.cloudflare.com/api/resources/workers/subresources/subdomains/methods/update/).
 
+## App de gimnàs — D034
+
+**Estat (2026-12-02): implementada i verificada en local amb dades sintètiques; NO desplegada.**
+Les migracions 006 i 007 no estan aplicades a Neon i no s'ha importat cap dada real. Disseny i
+contracte a [GYM_APP](GYM_APP.md); riscos a
+[SECURITY_PRIVACY](SECURITY_PRIVACY.md#app-de-gimnàs-d034); evidència a
+[CURRENT_STATE](CURRENT_STATE.md). Tots els passos de «Posada en marxa» són **pendents** i els
+executa o els confirma l'usuari (publicar, migrar la BD real i importar dades reals no els fa un agent).
+
+### Compilar, provar i executar en local
+
+L'app (`apps/gym/`) té el seu `package.json`; des de l'arrel hi ha ordres curtes. Cal Node
+>=22.19.0 i haver fet `npm ci` a l'arrel (la prova de contracte de l'app executa el Worker real).
+
+```sh
+npm ci                # a l'arrel: dependències del Worker
+npm run gym:install   # dependències de l'app (npm ci dins d'apps/gym)
+npm run gym:build     # comprova els tipus i genera apps/gym/dist
+npm run gym:test      # proves de l'app (Vitest, dades sintètiques): 115/115 el 2026-12-02
+npm run gym:lint      # revisió estàtica (oxlint): sense avisos
+```
+
+`npm run build` (arrel) compila primer l'app i després fa la prova d'empaquetament de
+`wrangler` (`--dry-run`; **no desplega**). **`npm run test:worker` i `npm run dev` necessiten
+l'app compilada** (el Worker serveix `apps/gym/dist`); sense `gym:build`, fallen.
+
+Dues maneres d'executar-la en local (totes dues donen un token limitat a l'app, `gym`, com a
+producció; detall a [`apps/gym/README.md`](../apps/gym/README.md)):
+
+1. **Igual que producció:** `npm run gym:build` i `npm run dev` a l'arrel; l'app és a
+   `http://127.0.0.1:8787/gym/`, servida pel Worker.
+2. **Amb recàrrega automàtica:** `npm run dev` a l'arrel (Worker, port 8787) i `npm run dev` dins
+   d'`apps/gym` (Vite, `http://localhost:5173/gym/`).
+
+L'inici de sessió real amb GitHub en local necessita un Worker amb els secrets d'OAuth i una OAuth
+App de GitHub de desenvolupament que accepti el retorn corresponent; **no verificat**. Les proves
+fan servir un GitHub simulat.
+
+Proves del servidor (a l'arrel): `npm test` (168/168 el 2026-12-02), `npm run check` (valida també
+els enllaços locals dels Markdown), `npm run test:worker` (1/1; workerd, 26 eines i l'app a
+`/gym/`). `npm run test:postgres` (4/4) i `npm run test:ops` (1/1) necessiten un PostgreSQL local
+descartable (recepta a [PostgreSQL local](#postgresql-local-per-a-les-proves-dintegració)).
+
+### Posada en marxa (pendent)
+
+**Ordre important: còpia, migrar, compilar, proves, deploy (en una ordre separada).** Desplegar
+abans de migrar **trencaria tots els inicis de sessió OAuth**, perquè el codi nou escriu la
+columna `audience`, que només existeix després de la migració 006.
+
+1. **Còpia abans de migrar, amb el codi de `main`.** `db:backup` exigeix que la BD tingui
+   exactament les migracions del codi: amb el codi d'aquesta branca (que ja coneix 006 i 007) i
+   una BD sense migrar, fallaria amb `migration_mismatch`. Per això, a l'arrel:
+
+   ```sh
+   git switch main
+   npm run db:backup
+   git switch feat/gym-app
+   ```
+
+   *Resultat:* `backups/jarvis-<data>.json` (format 4). *Si falla:* no continuïs.
+2. **Migrar i comprovar permisos** (terminal, a l'arrel, branca `feat/gym-app`):
+
+   ```sh
+   npm run db:migrate
+   npm run db:verify
+   ```
+
+   *Resultat:* `Migrations 001-007 and runtime table grants verified.` i la comprovació de
+   permisos del rol runtime (sense `DELETE`, columnes fixes). *Si falla:* `migration_mismatch`
+   vol dir que un fitxer ja aplicat ha canviat; no continuïs. Les migracions **només van endavant**.
+   Després, una segona còpia amb el codi nou (`npm run db:backup`, ara format 5).
+3. **Compilar l'app:** `npm run gym:install` i `npm run gym:build`.
+4. **Proves, llegir el resultat i, només llavors, deploy en una ordre separada.** Mai encadenar
+   el deploy darrere d'una ordre de proves:
+
+   ```sh
+   npm test
+   npm run test:worker
+   ```
+
+   *Resultat esperat:* `fail 0` i la prova de workerd passada. **Llegeix-ho.** Només si és així,
+   en una ordre nova:
+
+   ```sh
+   npx wrangler deploy --env-file /dev/null --message 'D034 gym app'
+   ```
+
+   A Windows, un fitxer buit local en lloc de `/dev/null`. No cal canviar res a l'OAuth App de
+   GitHub: el seu retorn continua sent `/oauth/callback`.
+5. **Comprovar el desplegament** (terminal i navegador): `/health` respon `{"status":"ok"}`; `/gym/`
+   mostra l'app; i **un client OAuth que ja funcionava** (Claude web/app o Claude Code) continua
+   connectant i veu les 26 eines. *Si l'inici de sessió falla:* probablement el deploy s'ha fet
+   abans de la migració; `npx wrangler rollback` torna al codi anterior.
+6. **A l'iPhone:** obre `/gym/` amb Safari, afegeix-la a la pantalla d'inici, inicia sessió amb
+   GitHub, registra un entrenament **en mode avió** (també tancant l'app a mig entrenament) i, en
+   recuperar la xarxa, comprova que es sincronitza. Aquí es verifiquen les hipòtesis pendents:
+   l'inici de sessió des de l'app instal·lada (iOS obre un navegador integrat; que comparteixi
+   emmagatzematge amb l'app instal·lada és una **hipòtesi**), la memòria persistent i la pantalla
+   sempre encesa.
+7. **Pujar la Skill actualitzada** (la guia d'entrenament és a `skill/`; procediment a
+   [D031](#posada-en-marxa-de-d031-pendent)) i provar amb Claude: «com va el press banca?», «què
+   vaig entrenar la setmana passada?». Si Claude no segueix la guia, és un problema de la guia, no
+   del servidor.
+
+**Desfer:** `npx wrangler rollback` torna al codi anterior, que ignora les columnes i taules
+noves. Les migracions no tenen marxa enrere. Treure l'app d'un mòbil: esborrar-la de la pantalla
+d'inici. **Mòbil perdut o compromès:** `npm run oauth:connections` per veure les connexions i
+`npm run oauth:revoke -- <id>` per tallar-ne una (o `-- --all`).
+
+### Importar l'historial de Hevy
+
+Prerequisit: la base de dades migrada (passos anteriors) i, **idealment, el mòbil sincronitzat
+abans**, perquè els exercicis creats a l'app no es dupliquin amb els importats. El fitxer és
+l'exportació de Hevy (*Profile → Settings → Export & Import Data → Export Workouts*), p. ex.
+`workout_data.csv`. **És una dada personal real: està ignorat per Git i no s'ha de copiar mai al
+repositori ni pujar enlloc.** L'ordre llegeix `.env.database` i el `DEV_OWNER_ID` de `.dev.vars`
+i s'executa amb el rol del Worker, no amb el migrador.
+
+```sh
+npm run gym:import-hevy -- workout_data.csv              # només previsualitza: no escriu res
+npm run gym:import-hevy -- workout_data.csv --confirm    # escriu
+```
+
+Opcional `--timezone Area/City` (per defecte `Europe/Madrid`). **Fes servir sempre la mateixa**:
+forma part de l'`external_id` de cada entrenament. La previsualització diu quants entrenaments,
+sèries i exercicis nous hi ha i què no s'importa (distància i superseries). **Revisa la llista
+d'exercicis nous abans de confirmar.** Tornar a executar-la no duplica res (ids deterministes).
+Detall de les regles (posició de les sèries, hora d'estiu, entrenaments sense final) a
+[GYM_APP](GYM_APP.md#importació-de-hevy-ordre-del-desenvolupador).
+
+**Verificat:** una execució en memòria del fitxer real va llegir 189 entrenaments, 2.163 sèries i
+57 exercicis sense errors i no va escriure res. **No verificat:** cap importació contra Neon.
+
 ## Preparació local
 
 Node >=22.19.0 amb npm; validat en aquest torn amb Node 22.22.0 a macOS arm64.
@@ -855,11 +988,16 @@ Windows pendent de prova; ordres npm i codi sense rutes absolutes.
 
 ```sh
 npm ci
+npm run gym:install   # només si es vol compilar o provar l'app (D034)
 npm run check
 npm test
+npm run gym:build     # necessari abans de test:worker, build i dev
 npm run test:worker
 npm run build
 ```
+
+Xifres del 2026-12-02 (codi de D034, dades sintètiques): `npm test` 168/168, `test:worker` 1/1.
+Les xifres que apareixen més avall amb una data anterior són el registre d'aquell dia.
 
 `npm test` (60 proves el 2026-11-30, amb el codi de D031: 18 d'API/MCP, 14 d'OAuth, 14
 de domini, 9 operatives i 5 de memòria de treball a `tests/working-memory.test.js`): contracte HTTP/MCP amb storage simulat i serialització del driver
@@ -872,7 +1010,7 @@ escenaris compartits `tests/domain-storage.js` i `tests/grant-storage.js` sobre 
 simulador en memòria; i `tests/ops-unit.test.js`, les regles dels scripts operatius.
 No requereix BD, LLM, GitHub, Telegram ni credencials reals.
 `test:worker`: Wrangler/workerd local, ports 18787 i l'inspector de Wrangler;
-comprova salut, autenticació, descoberta MCP (19 eines), metadades OAuth, registre i
+comprova salut, autenticació, descoberta MCP (26 eines des de D034), l'app a `/gym/`, metadades OAuth, registre i
 pantalla de consentiment per xarxa loopback, sense Neon ni GitHub.
 `build`: només empaquetament `wrangler deploy --dry-run`, no desplega.
 `oauth:setup`: crea `.env.oauth.json` privat per al pas 2 de la
@@ -936,7 +1074,8 @@ accepta una cosa que PostgreSQL rebutja, la mateixa prova falla en un dels dos c
 **Executades per primer cop el 2026-11-25** (PostgreSQL 17.12 local): `test:postgres` 3/3,
 també sobre el codi de D023. Això tanca el pendent de D023, quan no hi havia PostgreSQL
 local i el SQL de `oauth_grants` només s'havia provat sobre Neon amb ROLLBACK.
-Repetides el 2026-11-25 amb el codi de D027–D028: 3/3. Evidència a
+Repetides el 2026-11-25 amb el codi de D027–D028: 3/3. Amb el codi de D034 (migracions 001–007,
+escenari del gimnàs inclòs) el 2026-12-02: **4/4**. Evidència a
 [CURRENT_STATE](CURRENT_STATE.md). No prova el driver HTTP de Neon.
 
 ### PostgreSQL local per a les proves d'integració
@@ -1191,7 +1330,8 @@ de propietari, DDL, camps fixos d'un grup), persistència, còpia format 3, rest
 completa i atòmica (una fila corrupta deixa la BD buida), reobertura d'una connexió, replay
 d'idempotència restaurat, llistat i revocació de connexions OAuth i purga amb
 previsualització i confirmació. **Executada per primer cop el 2026-11-25: 1/1**, i repetida
-el mateix dia amb el codi de D027–D028: 1/1, amb el
+el mateix dia amb el codi de D027–D028: 1/1 (amb el de D034, migracions 001–007, còpia format 5 i
+permisos del gimnàs: 1/1 el 2026-12-02), amb el
 [clúster local](#postgresql-local-per-a-les-proves-dintegració). Són proves PostgreSQL
 reals però no acrediten per si soles accés al servei Neon.
 

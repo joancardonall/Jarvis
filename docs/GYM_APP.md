@@ -210,7 +210,7 @@ La migració `006_gym.sql` crea `gym_exercises`, `gym_templates`, `gym_workouts`
 afegeix `audience` a `oauth_grants` i dona permisos al rol del Worker **sense `DELETE`** (i amb
 `UPDATE` només per columnes: ni el propietari ni el treball d'una sèrie no es poden canviar). La
 `007_gym_sync_epoch.sql` crea `gym_sync_epoch` (identificador de la BD, vegeu el cursor). Columnes,
-restriccions i permisos a [DATA_MODEL](DATA_MODEL.md#entrenaments-de-gimnàs-gym_-006-007-d034).
+restriccions i permisos a [DATA_MODEL](DATA_MODEL.md#entrenaments-de-gimnàs-gym_-006007-d034).
 
 ### Format de Hevy verificat
 

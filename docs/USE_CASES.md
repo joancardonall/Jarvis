@@ -3,7 +3,8 @@
 Aquests casos descriuen la visió completa. Cada cas indica què cobreixen les eines MCP.
 Les 19 eines (13 de D023–D026 i 6 de D027–D028, assignatures i exportació) estan
 **desplegades** des del 2026-11-25, però cap client Claude real les ha provat encara (falta
-reconnectar-los). Vegeu
+reconnectar-los). Hi han de sumar les 4 de Garmin (D033, desplegades el 2026-12-02) i les 3
+d'entrenament del gimnàs (D034, **no desplegades**): 26 en total. Vegeu
 [CURRENT_STATE](CURRENT_STATE.md) i el [contracte MCP](MCP_CONTRACT.md).
 
 ## UC-01 — Crear un projecte conversant
@@ -66,7 +67,10 @@ Usuari obre PWA, escull rutina/exercicis, registra sèries, repeticions i pes, f
 
 Esperat: registre en pocs tocs, persistència robusta i historial consultable. Definir prova amb xarxa intermitent abans de donar per fet suport offline.
 
-**Estat:** futur (entrenaments i PWA no implementats).
+**Estat:** **implementat** (app «Jarvis Gym», D034) i verificat en local amb dades sintètiques i
+una prova en navegador a mida d'iPhone (entrenament complet, recàrrega a mig entrenament i sense
+xarxa); **no desplegat** i **no provat en un iPhone real**. Document: [GYM_APP](GYM_APP.md). La
+prova amb xarxa intermitent real continua pendent.
 
 ## UC-07 — Revisió de l'entrenament
 
@@ -74,7 +78,9 @@ Usuari: «Què tal ha anat avui?»
 
 Esperat: MCP retorna sessió i progressió calculada; Codex explica tendències sense inventar conclusions mèdiques.
 
-**Estat:** futur.
+**Estat:** **implementat** amb tres eines de lectura (`get_training_summary`,
+`get_exercise_history`, `list_workouts`) que retornen resums calculats; **no desplegat** i no
+provat amb un client Claude real. Si l'historial és gran, la resposta ho diu (`complete: false`).
 
 ## UC-08 — Resum matinal
 
