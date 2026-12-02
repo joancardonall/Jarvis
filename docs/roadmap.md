@@ -1,6 +1,6 @@
 # Full de ruta orientat a experiments
 
-## Estat actual — 2026-11-30
+## Estat actual — 2026-12-02
 
 **Redefinició de producte (D030, 2026-11-30):** el que pot fer un connector de Claude es fa
 amb el connector. Jarvis és la memòria de treball de Claude. Conseqüències al roadmap: fora
@@ -9,8 +9,8 @@ desplegada), fora Gmail i Garmin al backend, el resum del matí passa a una tasc
 de Claude, i el bloc d'entrenaments és una aplicació pròpia amb l'abast pendent de definir.
 
 **D031 (memòria de treball: estat del projecte, registre, procedència i guia d'ús per a
-Claude):** implementada i provada localment a `feat/working-memory`; **pendent** de migrar
-(005), desplegar, pujar la Skill i fer l'avaluació manual amb Claude web.
+Claude):** **desplegada** el 2026-11-30 (migració 005 a Neon i Worker publicat, comprovat el
+2026-12-02); **pendent** l'avaluació manual amb Claude web i fusionar a main.
 
 D023 (OAuth 2.1 amb GitHub per als connectors de Claude) està **desplegada i verificada**
 amb Claude web/app i amb Claude Code: crear en un xat i recuperar en un altre funciona.
@@ -27,15 +27,19 @@ des del 2026-11-25 i fusionades a main el mateix dia: migració 004 aplicada a N
 publicat amb 19 eines. La política de dades està **aprovada** (2026-11-25): dades reals només
 dins dels límits de D027. **Pendent:** provar la resta d'eines noves des dels clients reals.
 
-Ordre dels increments que queden (segons el pla de producte):
+Ordre dels increments que queden (prioritat indicada per l'usuari el 2026-12-02: la primera
+funcionalitat d'ús real és l'**entrenador personal**):
 
-1. Posar en marxa D031 i fer l'avaluació manual de les 12 frases (passos a
-   [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031)).
-2. Acabar de validar D027–D028 amb Claude web i Claude Code reals.
-3. Resum del matí amb una tasca programada de Claude (connector de calendari + Jarvis); decidir
-   després si el Cron Trigger i Telegram es mantenen.
-4. Entrenaments: aplicació pròpia senzilla per registrar-los (Hevy no té connector); abast
-   pendent de definir.
+1. Fer l'avaluació manual de les 12 frases de D031 (passos a
+   [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031)) i validar D027–D028 amb clients reals.
+2. App de gimnàs ([GYM_APP](GYM_APP.md), aprovada el 2026-12-02, en implementació).
+3. Entrenador personal (D033, [COACH](COACH.md)): la part de Garmin en directe està
+   **desplegada** des del 2026-12-02 (pendent de provar amb Claude i de revisar les regles);
+   falta unir-hi el gimnàs quan es desplegui. Abast original: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de
+   Google Calendar (connector de Claude) + feines amb data de lliurament i el seu procés a
+   Jarvis.
+4. Aparcat: resum del matí amb una tasca programada de Claude; decidir després si el Cron
+   Trigger i Telegram es mantenen.
 5. Més endavant: «llegir només el necessari» (índex lleuger a l'overview quan hi hagi moltes
    dades) i, si cal, una vista de només lectura o exportació a Markdown en lloc d'una app web.
 
@@ -109,7 +113,8 @@ Estat executable i verificacions a [CURRENT_STATE.md](CURRENT_STATE.md).
 ## Fase 5 — Garmin i ampliacions
 
 - Gmail i documents: amb els connectors de Claude, no al backend (D030).
-- Garmin: només si cal i no hi ha connector; verificar l'accés real abans d'implementar.
+- Garmin: **fet** amb la Personal API oficial en directe (D033); una còpia a Neon només si la
+  consulta en directe no n'hi ha prou.
 
 ## No fer fins que hi hagi necessitat demostrada
 

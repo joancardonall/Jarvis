@@ -1,13 +1,14 @@
 ---
 name: jarvis
-description: Use Jarvis, the user's personal working memory (MCP connector), for their projects, tasks, decisions, notes, university courses and gym training. Use it whenever the user names a project or course, resumes work ("on ho vam deixar?"), asks what is pending ("què tinc avui?"), asks about their training ("com va el press banca?"), states a task with a date, confirms a decision, or says "tanca la sessió".
+description: Use Jarvis, the user's personal working memory (MCP connector), for their projects, tasks, decisions, notes, university courses and gym training, and as the live source of their Garmin sleep, recovery and activity data. Use it whenever the user names a project or course, resumes work ("on ho vam deixar?"), asks what is pending ("què tinc avui?"), states a task with a date, confirms a decision, says "tanca la sessió", or asks about training, recovery, sleep or planning their week ("què entreno avui?", "com he dormit?", "com va el press banca?").
 ---
 
 # Jarvis — when and how to use it
 
 Jarvis is the user's working memory. For projects, tasks, decisions and university it is the
 **source of truth over Claude's own chat memory**: if they disagree, Jarvis wins and you say so.
-The user writes mostly in Catalan. The connector also sends these rules as MCP server
+It is also the **live source** of the user's Garmin recovery and activity data (`garmin_*` tools):
+read on demand, never stored. The user writes mostly in Catalan. The connector also sends these rules as MCP server
 instructions; this Skill repeats them for clients that do not show those to the model.
 
 ## 1. Resuming: read first
@@ -48,7 +49,22 @@ through Jarvis. Store in Jarvis only your processed result, under the rules abov
 `source_date`. Reopen a `source_ref` only with the matching connector and only when the user
 asks. Examples in `references/procedures.md`.
 
-## 6. Training (gym coach)
+## 6. Coach: training, recovery, sleep, planning
+
+1. **Read before giving an opinion.** `jarvis.garmin_get_day` (today), `jarvis.garmin_get_trend`
+   (last 7-14 days) and `jarvis.garmin_list_activities`; gym tools if present; the calendar
+   connector for availability; `jarvis.list_tasks` for upcoming deadlines. Compare each value with
+   the user's own baseline, not generic averages.
+2. **Garmin data is live and not stored.** Never copy health figures into notes. Save a plan or
+   goal only if the user agrees.
+3. **Missing data is said, not guessed.** A null block or a Garmin error is never filled with
+   assumptions.
+4. **Recommend, never diagnose.** With signs of illness, injury or pain, advise rest and a health
+   professional.
+5. **Total load counts.** A week with deadlines or poor sleep calls for less intensity. Give the
+   reason for each recommendation with the figure behind it.
+
+## 7. Gym training (workouts recorded in the gym app)
 
 About training ("com va el press banca?", "estic fent prou volum d'esquena?", "què vaig entrenar
 la setmana passada?"): call `jarvis.get_training_summary`, `jarvis.get_exercise_history` or

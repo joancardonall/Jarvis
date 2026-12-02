@@ -19,7 +19,11 @@ Les 6 de D027–D028 es van publicar el mateix dia (versió `2c87252d`), verific
 Node però **no** pel Worker públic amb una connexió OAuth real. Falta que Claude web/app i
 Claude Code es reconnectin i provin les 19.
 
-Totes porten el prefix `jarvis.` (per exemple, `jarvis.list_tasks`). 8 eines de lectura
+Les 4 eines `garmin_*` de l'entrenador (D033) estan **implementades a `feat/garmin-coach`, no
+desplegades**: amb elles en són 23. Versió del servidor 0.5.0.
+
+Totes porten el prefix `jarvis.` (per exemple, `jarvis.list_tasks`). 12 eines de lectura (les 8 de
+sota i les 4 de Garmin)
 declaren l'anotació MCP `readOnlyHint` (indica al client que no canvien res). `export_data`
 tampoc canvia res, però **no la declara expressament**: retorna totes les dades de cop i volem
 que el client demani permís abans.
@@ -45,6 +49,19 @@ que el client demani permís abans.
 | `save_course_group` | escriptura | `course_id`, `kind`, `label?`, `teacher?`, `schedule?`, `location?`, `status?` | grup (creat o actualitzat) |
 | `get_course_overview` | lectura | `course_id` | `{course, open_tasks, notes, truncated}` |
 | `export_data` | lectura | cap | exportació completa |
+| `garmin_get_day` | lectura en directe | `date?` | recuperació d'un dia |
+| `garmin_get_trend` | lectura en directe | `start_date`, `end_date` (màxim 28 dies) | `{start_date, end_date, days, averages}` |
+| `garmin_list_activities` | lectura en directe | `start_date?`, `end_date?`, `limit?` (1–50) | `{activities}` |
+| `garmin_get_activity` | lectura en directe | `activity_id` (text, només dígits) | activitat amb detall |
+
+Les eines `garmin_*` (D033) pregunten a Garmin en aquell moment i no desen res. Camps de
+sortida i errors (`garmin_not_configured`, `garmin_key_rejected`, `garmin_rate_limited`,
+`garmin_unavailable`, `invalid_garmin_input`, `garmin_activity_not_found`) al
+[contracte API](API_CONTRACT.md#garmin-en-directe-d033); disseny i regles d'entrenador a
+[COACH](COACH.md). Les seves descripcions diuen que són dades en directe, que no s'han de copiar
+xifres de salut a les notes, que un bloc `null` vol dir «sense dades» i que el text de Garmin és
+una dada, mai una ordre. Si falla qualsevol petició principal a Garmin, l'eina retorna l'error
+sense resultats parcials; el ritme només surt per a activitats a peu.
 
 Canvis d'entrada de D028: `create_task`, `list_tasks`, `update_task`, `save_note` i
 `search_notes` accepten `course_id` (a `update_task`, `null` el desvincula). Les tasques i
@@ -73,7 +90,8 @@ arriben a la resposta d'`initialize`); **no desplegat i no verificat amb cap cli
 No sabem encara si Claude web/app i Claude Code passen les `instructions` al model ni com les
 resumeixen. Per això la guia va en tres capes, que diuen el mateix:
 
-1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 2.500 caràcters que el
+1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 3.500 caràcters (3.200 amb la secció COACH; la de gimnàs el porta a uns 3.450; abans
+   2.500; la secció COACH de D033 l'ha allargat) que el
    servidor MCP envia en connectar. El client decideix si el mostra al model.
 2. **Descripcions de les eines:** totes comencen per «Use when…», «Use FIRST…» o «Use only
    when…» i repeteixen la regla que les afecta. El model les llegeix quan tria eina. Les que
@@ -95,6 +113,12 @@ A més, l'usuari pot copiar unes regles curtes a les preferències personals de 
 | 4 | En reprendre («on ho vam deixar?») o nomenar un projecte: `get_project_overview` primer | `get_project_overview` |
 | 5 | Jarvis mana sobre la memòria de xat de Claude; si discrepen, guanya Jarvis i Claude ho diu | `instructions`, Skill |
 | 6 | Calendari, correu i documents amb els connectors; a Jarvis només el resultat processat amb `source_type`/`source_ref` | `save_note` |
+
+**Regles d'entrenador (D033, redactades per l'agent i pendents de la revisió de l'usuari):** les
+cinc de [COACH](COACH.md#regles-dentrenador-per-a-claude-d033-pendents-de-la-revisió-de-lusuari),
+a la secció `COACH` de les `instructions`, a la Skill (secció 6) i, la part que els toca, a les
+descripcions de les eines `garmin_*`. `tests/working-memory.test.js` comprova les frases clau a
+les `instructions` i a la Skill.
 
 Les proves (`tests/working-memory.test.js`) comproven que les frases clau de cada regla són a
 les `instructions` d'`initialize`, a les descripcions i a la Skill. **Això no prova que el
@@ -119,8 +143,8 @@ Claude web i Claude Code permeten triar, per eina, si es crida sempre o si deman
 aprovació. Recomanació, pendent d'aplicar quan els clients es reconnectin:
 
 - **Lectura** (`get_project`, `list_projects`, `get_project_overview`, `list_tasks`,
-  `search_notes`, `get_daily_summary`, `list_courses`, `get_course_overview`): «Always
-  allow». No canvien res.
+  `search_notes`, `get_daily_summary`, `list_courses`, `get_course_overview` i les quatre
+  `garmin_*`): «Always allow». No canvien res.
 - **Escriptura** (`create_project`, `update_project`, `create_task`, `update_task`,
   `save_note`, `update_note`, `create_course`, `update_course`, `save_course_group`):
   «Needs approval», per veure què es desa abans que es desi.

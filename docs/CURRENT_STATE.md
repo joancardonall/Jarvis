@@ -1,6 +1,6 @@
 # Estat actual
 
-Actualitzat: 2026-11-30. Document principal d'estat executable i evidència.
+Actualitzat: 2026-12-02. Document principal d'estat executable i evidència.
 Visió a [PRODUCT_VISION](PRODUCT_VISION.md), motius a [DECISIONS](DECISIONS.md).
 
 ## Aprovat
@@ -20,25 +20,114 @@ connexió amb Claude Code, ara disponible; només dades fictícies i pla Free.
 
 ## Resum en una frase
 
-**Publicat i verificat:** crear i recuperar projectes amb OAuth de GitHub (D023), des de Claude
+**Desplegat el 2026-12-02 (D033), pendent de provar amb Claude:** entrenador personal amb dades
+de Garmin en directe (4 eines de només lectura, 23 en total). **Publicat i verificat:** crear i recuperar projectes amb OAuth de GitHub (D023), des de Claude
 web/app i Claude Code. **Publicat el 2026-11-25, pendent de validar amb els clients:** llistar i editar projectes,
 tasques, notes i resum diari (D024–D026). Telegram implementat però no configurat.
-**Implementat, no desplegat (D031):** estat actual del projecte, registre de sessions,
-procedència de les notes i guia d'ús per a Claude. **Principi (D030):** el que fa un connector de
+**Desplegat el 2026-11-30, pendent de l'avaluació manual (D031):** estat actual del projecte,
+registre de sessions, procedència de les notes i guia d'ús per a Claude. **Principi (D030):** el que fa un connector de
 Claude no es construeix a Jarvis.
 **Desplegat el 2026-11-25, pendent de validar amb els clients:** universitat, exportació, purga
 i gestió de connexions (D027–D028). La política de dades (D027) està aprovada des del
 2026-11-25: dades reals només dins dels seus límits.
+**Dades a Neon (comprovat el 2026-12-02):** només files de prova; encara no hi ha cap dada
+personal real (vegeu [Inventari de Neon](#inventari-de-neon--2026-12-02)).
 
-## Memòria de treball (D030–D031) — implementat i provat localment; no desplegat
+## Prioritat de producte (indicada per l'usuari el 2026-12-02)
+
+La primera funcionalitat d'ús real de Jarvis serà fer d'**entrenador personal**: creuar els
+entrenaments de gimnàs (app pròpia, [GYM_APP](GYM_APP.md)), les dades de Garmin (activitats,
+salut i fatiga com l'HRV), la disponibilitat de Google Calendar (amb el connector de Claude,
+D030) i les feines amb data de lliurament i el seu procés, guardades a Jarvis. Abast aprovat a
+D033 i contracte a [COACH](COACH.md). El resum del matí queda **aparcat**.
+
+## Entrenador personal amb Garmin en directe (D033) — desplegat el 2026-12-02; prova amb Claude pendent
+
+Aprovat per l'usuari el 2026-12-02 (opció A, consulta en directe; «pots fer tot el que
+necessitis»). Branca `feat/garmin-coach`. Implementat per un subagent, amb dues revisions
+independents (codi i seguretat) i les seves correccions.
+
+**Implementat:**
+- `src/garmin.js`: quatre operacions de només lectura contra la Garmin Personal API oficial
+  (`garmin_get_day`, `garmin_get_trend`, `garmin_list_activities`, `garmin_get_activity`), com a
+  eines MCP (23 en total) i rutes `GET /api/v1/garmin/…`. Res de Garmin es desa a Neon; cap
+  migració.
+- Clau com a secret del Worker (`GARMIN_API_KEY`); token de 24 h només en memòria.
+- Regles d'entrenador a `src/guide.js`, descripcions de `src/mcp.js` i `skill/` (versió 0.5.0).
+  **Redactades per l'agent, pendents de la revisió de l'usuari.**
+
+**Revisions independents (2026-12-02):** cap troballa crítica, alta ni mitjana. Corregit amb
+proves: una petició cancel·lada podia deixar penjades les següents (promesa compartida entre
+peticions); valors negatius d'estrès («sense dades» a Garmin) comptaven a les mitjanes; el temps
+límit depenia que el runtime tallés la lectura; caràcters invisibles als noms d'activitat; un
+`exp` caducat desactivava la memòria del token; una data absurda de Garmin donava un 503 genèric;
+cerca de zones de FC robusta al canvi de dia. **Decidit i documentat:** si una petició a Garmin
+falla, l'eina sencera retorna l'error (sense resultats parcials).
+
+**Verificat (2026-12-02):**
+
+| Comprovació | Resultat |
+| --- | --- |
+| `npm test` | 81/81 (21 a `tests/garmin.test.js`, amb Garmin **simulat** i dades sintètiques) |
+| `npm run test:worker` | 1/1 en workerd, 23 eines |
+| `npm run check`, `npm run build` | Correctes |
+| Worker de prova a Cloudflare, sense clau | Arriba a Garmin (401 de Garmin, igual que des del Mac); esborrat després |
+| `src/garmin.js` contra el **compte real**, des del Mac (script fora del repositori, només lectura) | Les quatre operacions tornen dades completes (dia, tendències de 14 i 28 dies, activitats, detall amb zones i parcials); dia futur → blocs `null`; id inexistent → `garmin_activity_not_found`; un sol amfitrió contactat |
+| Desplegament | `npm test` llegit abans; després `wrangler secret put GARMIN_API_KEY` i, en una ordre a part, `wrangler deploy`: versió **`16e6fd38-20b7-4567-a0c2-537e8638fc35`**. Versió anterior (per desfer): `3bf61c53-320c-4b13-bbbd-92537c2de669` |
+| Des de fora | `/health` 200; `/mcp` i `/api/v1/garmin/*` sense token o amb token fals 401; metadades OAuth 200 |
+
+**No verificat:**
+- **Una crida autenticada a les eines pel Worker publicat** (Garmin cridat des de Cloudflare amb
+  la clau real). Des de la xarxa de l'agent, algunes adreces de Cloudflare no responien el
+  2026-12-02 al vespre i el servidor MCP de la sessió no va poder connectar; el Worker sí que
+  respon per altres adreces. Passos a [DEVELOPMENT](DEVELOPMENT.md).
+- Si Claude segueix les regles d'entrenador (cal provar-ho en un xat real, amb la Skill pujada).
+- `test:postgres` i `test:ops` no s'han executat en aquesta branca (no toca la base de dades).
+
+**Pendent de l'usuari:** pujar la Skill nova, obrir un xat nou i provar («com he dormit?», «què
+entreno avui?»); revisar les cinc regles d'entrenador de [COACH](COACH.md); renovar la clau de
+Garmin abans que caduqui (2027-12 com a màxim). **Pendent amb l'altra branca:** `feat/gym-app` ha
+d'incorporar aquesta abans de desplegar (un sol Worker) i verificar que un token `gym` no pot
+cridar `garmin_*`; en fusionar, 10 fitxers en conflicte de resolució senzilla i el text de la
+guia supera el límit de longitud de les proves.
+
+**Experiment Garmin (2026-12-02), verificat amb el compte real de l'usuari:** la **Garmin Personal
+API** oficial funciona des d'Espanya. L'usuari va crear la clau a Garmin Connect i la va desar a
+`.env.garmin` (ignorat per Git, permisos 0600). Un script de prova de només lectura, fora del
+repositori i sense dependències (adreces del client oficial `garmin/connect-personal-api-python`),
+va obtenir:
+- Bescanvi de clau per token: HTTP 200; token JWT de 24 h amb permisos només de lectura
+  (fitness, wellness, nutrition, user).
+- Dades disponibles: HRV nocturn amb estat i línia base, son amb fases i puntuació, resum diari
+  (freqüència cardíaca en repòs, estrès, Body Battery, respiració, SpO2), Body Battery i estrès
+  per dies, i activitats amb FC, zones, efecte d'entrenament i càrrega.
+- Historial: l'API respon com a mínim fins a un any enrere; abans de la tardor de 2025 no hi ha
+  dades (probablement perquè el rellotge és d'aleshores, no verificat).
+- No vistos: training readiness, training status i sèries de força (vindran de l'app de gimnàs).
+
+Cap dada de Garmin s'ha desat a Jarvis. Decidit després a D033: consulta en directe.
+
+## Memòria de treball (D030–D031) — desplegat el 2026-11-30; avaluació manual pendent
 
 **D030 (aprovada el 2026-11-30):** el que pot fer un connector de Claude es fa amb el
 connector; Jarvis és la memòria de treball de Claude. La integració de Google Calendar al
 backend (D029, branca `feat/calendar`, implementada el 2026-11-25) queda **descartada**: mai
 s'ha fusionat ni desplegat, i no es van crear credencials de Google.
 
-**D031 (aprovada el 2026-11-30):** branca `feat/working-memory` (surt de `main`), **no
-pujada**. No autoritzat encara: pujar la branca, migrar 005 a Neon, desplegar, fusionar.
+**D031 (aprovada el 2026-11-30):** branca `feat/working-memory` (surt de `main`), pujada a
+GitHub i **no fusionada** a main.
+
+**Posada en marxa (2026-11-30), comprovada per l'agent el 2026-12-02** (no consta qui la va
+executar ni el seu resultat al moment; la documentació no es va actualitzar):
+- Còpia `backups/jarvis-2026-11-30T19-46-58-429Z.json` feta abans de migrar.
+- Migració 005 aplicada a Neon: el registre de migracions (`jarvis_migrations`) té 001–005 i
+  `npm run db:verify` passa (inclou els permisos de `current_state` i de procedència).
+- Worker publicat: versió `f0b2aebf-a087-40bf-815f-2e781cbcf637` (missatge «D031 working memory
+  and usage guide») i, quatre minuts després, la versió activa
+  `3bf61c53-320c-4b13-bbbd-92537c2de669` (pujada sense missatge; no se'n sap el motiu).
+- El servidor MCP públic exposa `current_state` a `update_project` i les descripcions noves.
+- A Neon hi ha una nota `update` sintètica del 2026-11-30 («Synthetic Neon session proof»):
+  indica que `dev:verify-neon` ampliat es va executar contra Neon.
 
 **Implementat:**
 - `current_state` i `current_state_updated_at` als projectes; `update_project` i `PATCH` els
@@ -70,16 +159,32 @@ endavant.
 | `npm run test:worker` | 1/1 en workerd, 19 eines |
 | `npm run check`, `npm run build` | Correctes |
 
-**No verificat:** res a Neon ni al Worker públic; `dev:verify-neon` ampliat no executat; si
+**No verificat:** el resultat de `dev:verify-neon` (només se'n veu la fila que deixa); si
 Claude web/app i Claude Code passen les `instructions` al model; si Claude segueix les regles
 (cal l'avaluació manual de 12 frases de [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031));
 la Skill i el text de preferències no s'han provat amb el compte de l'usuari.
 
 **Avaluació manual:** pendent (registrar-hi aquí els resultats).
 
-**Pendent de l'usuari:** confirmar la posada en marxa (còpia, migració 005, deploy), pujar la
-Skill i fer l'avaluació. El resum del matí amb una tasca programada de Claude i el bloc
-d'entrenaments (aplicació pròpia, Hevy no té connector) estan pendents de definir.
+**Pendent de l'usuari:** pujar la Skill (si no s'ha fet), fer l'avaluació manual i decidir
+quan es fusiona `feat/working-memory` a main (la branca del gimnàs en surt).
+
+## Inventari de Neon — 2026-12-02
+
+Consulta de només lectura (transacció `READ ONLY`) sobre `jarvis_dev`, feta per l'agent.
+Estructura completa a [DATA_MODEL](DATA_MODEL.md).
+
+| Taula | Files | Contingut |
+| --- | --- | --- |
+| `projects` | 4 | Tots de prova (verificacions Neon, OAuth i Claude Code); 1 amb `current_state` |
+| `tasks` | 2 | Sintètiques, amb data 2030 (una de projecte i una d'assignatura) |
+| `notes` | 2 | Sintètiques: una `decision` i una `update` |
+| `courses` / `course_groups` | 1 / 1 | Assignatura i grup sintètics |
+| `oauth_grants` | 2 | Connexions de Claude (només empremtes de tokens, mai el token) |
+| `summary_runs` | 0 | El resum diari automàtic no s'ha enviat mai (Telegram sense configurar) |
+| `jarvis_migrations` | 5 | Migracions 001–005 |
+
+Un sol propietari. Cap dada personal real ni cap taula d'entrenaments o salut encara.
 
 ## Política de dades i universitat (D027–D028) — desplegat i política aprovada; clients pendents
 

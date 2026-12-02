@@ -136,12 +136,13 @@ Desplegat (2026-11-25): OAuth amb GitHub (D023), projectes, tasques, memòria i 
 (D024–D026), política de dades (D027, **aprovada**) i universitat (D028), fusionats a main.
 **Principi de producte (D030, 2026-11-30):** el que pot fer un connector de Claude es fa amb el
 connector; Jarvis és la memòria de treball de Claude. La integració de Google Calendar al
-backend (branca `feat/calendar`) està descartada. Implementat a la branca
-`feat/working-memory`, sense desplegar: estat actual del projecte, registre de sessions,
+backend (branca `feat/calendar`) està descartada. Desplegat el 2026-11-30 des de
+`feat/working-memory` (no fusionada a main): estat actual del projecte, registre de sessions,
 procedència de les notes i guia d'ús per a Claude amb les regles de comportament aprovades
-(D031). **Següent tasca:** que l'usuari confirmi la posada en marxa de D031 (migració 005,
-desplegament, Skill) seguint `docs/DEVELOPMENT.md` i fer-ne l'avaluació manual. El bloc
-d'entrenaments està pendent de definir. Publicar, pujar secrets, migrar la BD real i fusionar a
+(D031). Desplegat el 2026-12-02: entrenador personal amb Garmin en directe (D033,
+`docs/COACH.md`; clau a `GARMIN_API_KEY`, res de Garmin a Neon). En curs: app de gimnàs
+(`docs/GYM_APP.md`, aprovada), que ha d'incorporar D033 abans de desplegar. **Següent tasca:**
+que l'usuari provi l'entrenador amb Claude i revisi les regles d'entrenador; avaluació manual de D031. Publicar, pujar secrets, migrar la BD real i fusionar a
 main els executa o els confirma l'usuari.
 
 Regles que s'han de mantenir en qualsevol canvi:
@@ -151,7 +152,9 @@ Regles que s'han de mantenir en qualsevol canvi:
   en una ordre separada. Mai encadenar el deploy darrere d'una ordre de proves filtrada.
 - Abans de proposar una integració o funcionalitat, comprovar si un connector o una funció de
   Claude ja la cobreix (D030). Si sí, no es construeix.
-- Les regles de comportament de Claude (D031) viuen a `src/guide.js`, a les descripcions de
+- El codi de Garmin (D033) només llegeix, només parla amb l'amfitrió oficial de Garmin i no
+  retorna mai la clau, el token ni la resposta sencera; qualsevol canvi manté les seves proves.
+- Les regles de comportament de Claude (D031, D033) viuen a `src/guide.js`, a les descripcions de
   `src/mcp.js` i a `skill/`: qualsevol canvi s'ha de fer a les tres llocs i mantenir les proves.
 - Només es poden desar dades personals reals dins dels límits de D027
   (`docs/SECURITY_PRIVACY.md`): res de contrasenyes, credencials, dades bancàries ni dades

@@ -5,6 +5,7 @@ import { handleApi } from './api.js';
 import { runScheduledSummary, sendSummaryNow } from './telegram.js';
 import { neonRepository } from './repository.js';
 import { handleMcp } from './mcp.js';
+import { createGarminService } from './garmin.js';
 import { handleOAuth, isConsentSubmission, resourceMetadataUrl } from './oauth.js';
 
 // The gym sync API. URL parsing has already resolved "..", so a path cannot escape this prefix.
@@ -88,6 +89,7 @@ export function createApp(repositoryFactory = env => neonRepository(env.DATABASE
         if (audience !== 'full' && !(audience === 'gym' && isGymRoute(url))) throw new AppError(403, 'insufficient_scope');
         const services = createServices(repository(), clock);
         const sendSummary = ownerId => sendSummaryNow(env, services.summary, ownerId, fetchUpstream);
+        services.garmin = createGarminService(env, { fetchUpstream, clock });
         if (url.pathname === '/mcp') {
           // Bound the body before handing parsed JSON back through the official transport.
           let incoming = request;

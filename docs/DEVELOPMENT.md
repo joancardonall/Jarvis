@@ -664,6 +664,77 @@ anterior, `db:backup` falla (`migration_mismatch`, perquè la BD té una migraci
 no coneix) fins que es torni a desplegar el codi nou; per això es fa la còpia del pas 1 abans de
 migrar. Treure la Skill: esborrar-la a claude.ai.
 
+## Entrenador personal amb Garmin — D033
+
+**Estat (2026-12-02): implementat i provat en local amb un Garmin simulat** a la branca
+`feat/garmin-coach`. **No desplegat** i **no verificat amb el compte real** a través del Worker.
+Tots els passos són **pendents** i els executa o els confirma l'usuari. Disseny, eines, errors i
+regles a [COACH](COACH.md); rutes i camps a [API_CONTRACT](API_CONTRACT.md#garmin-en-directe-d033);
+riscos a [SECURITY_PRIVACY](SECURITY_PRIVACY.md#garmin-en-directe-d033). Sense migració: no es desa
+cap dada de Garmin. 23 eines; versió 0.5.0.
+
+### D'on surt la clau
+
+La clau és personal de la **Garmin Personal API** i es crea a Garmin Connect, a la configuració
+del compte, a l'apartat de la clau d'API personal (el nom exacte dels menús pot canviar; **no
+verificat** en aquest document). **Caduca en un any com a màxim** (la vigent, el 2027-12 com a
+molt tard): apunta't la data i renova-la abans. És un secret: no l'enganxis mai al xat, a un
+fitxer del repositori ni a una ordre que quedi a l'historial.
+
+### Posada en marxa (pendent)
+
+1. **Proves i, només després, deploy en una ordre a part** (terminal, a l'arrel, branca
+   `feat/garmin-coach`):
+
+   ```sh
+   npm test
+   ```
+
+   *Resultat esperat:* `fail 0`. **Llegeix-lo.** Només llavors, en una ordre nova:
+
+   ```sh
+   npx wrangler deploy --env-file /dev/null --message 'D033 Garmin coach'
+   ```
+
+   Fins que hi hagi la clau, les eines `garmin_*` responen `garmin_not_configured` i la resta de
+   Jarvis funciona igual.
+2. **Pujar el secret** al Worker:
+
+   ```sh
+   npx wrangler secret put GARMIN_API_KEY
+   ```
+
+   Wrangler demana el valor sense mostrar-lo; enganxa-hi la clau i prem Retorn. *Resultat:*
+   `Success! Uploaded secret GARMIN_API_KEY`. Wrangler publica una versió nova del Worker amb el
+   secret (no cal tornar a desplegar).
+3. **Pujar la Skill actualitzada** (té la secció 6, de l'entrenador): torna a fer el zip i
+   substitueix la Skill a claude.ai, com al [pas 6 de D031](#posada-en-marxa-de-d031-pendent):
+
+   ```sh
+   cd skill && zip -r ../jarvis-skill.zip . && cd ..
+   ```
+
+   A claude.ai, a l'apartat de Skills, esborra o substitueix la Skill `jarvis` anterior i puja
+   el zip nou.
+4. **Verificació real (manual):** en un xat nou de Claude web, demana «com he dormit avui?»,
+   «com ha anat la recuperació aquesta setmana?», «quines activitats he fet aquesta setmana?» i
+   «explica'm l'última cursa». Han de cridar `garmin_get_day`, `garmin_get_trend`,
+   `garmin_list_activities` i `garmin_get_activity`, i les xifres han de coincidir amb l'app de
+   Garmin Connect. Comprova també que Claude **no** desa xifres de salut a les notes sense que
+   ho demanis i que, davant de «què entreno avui?», diu el motiu de la recomanació amb la dada.
+   Apunta el resultat real a [CURRENT_STATE](CURRENT_STATE.md).
+
+### Renovar la clau (abans que caduqui o si es filtra)
+
+1. Crea una clau nova a Garmin Connect.
+2. `npx wrangler secret put GARMIN_API_KEY` amb el valor nou. El Worker no reutilitza el token
+   obtingut amb la clau anterior: la propera petició en demana un amb la nova.
+3. Esborra la clau antiga a Garmin Connect.
+
+Si Claude diu `garmin_key_rejected`, la clau ha caducat o s'ha esborrat: renova-la. Per
+desactivar l'entrenador sense tocar codi: `npx wrangler secret delete GARMIN_API_KEY` (les
+eines passen a `garmin_not_configured`).
+
 ## Publicació de desenvolupament — D021, 2026-11-11
 
 La prohibició de publicar dels procediments històrics següents queda substituïda

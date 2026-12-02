@@ -401,3 +401,35 @@ si Claude web/app llegeix les `instructions` i si segueix les regles (avaluació
 
 Cap concepte es marca com a après sense confirmació de l'usuari.
 
+## Entrenador personal amb Garmin en directe (D033) — 2026-12-02
+
+**Què s'ha construït:** quatre eines de només lectura perquè Claude consulti Garmin en el moment
+(recuperació d'un dia, tendències, activitats i detall), i les regles d'entrenador. Detall a
+[COACH](../COACH.md).
+
+**Conceptes nous (pendents de confirmar):**
+- **Clau d'API i token:** la clau és la credencial llarga (un any) que només coneix el servidor;
+  es bescanvia per un token curt (24 h) que és el que viatja a cada petició. Si es filtra un
+  token, caduca sol.
+- **Secret del Worker:** un valor que Cloudflare guarda xifrat i dona al codi com a `env.X`; no
+  és al repositori ni a la base de dades.
+- **Consulta en directe vs. còpia:** preguntar a l'origen cada vegada (sempre actual, res a
+  mantenir, depèn que l'origen respongui) o copiar-ho a la nostra BD (ràpid i independent, però
+  duplicat i amb sincronització).
+- **Projecció per llista blanca:** el codi tria camp a camp què retorna; el que no és a la llista
+  (GPS, nom, identificadors) no pot sortir encara que Garmin ho enviï.
+- **Simulador vs. proveïdor real:** les proves automàtiques parlen amb un Garmin fals i dades
+  inventades; la comprovació amb el compte real és un pas manual a part.
+- **Revisió independent:** qui revisa no és qui ha escrit el codi; va trobar un cas en què una
+  petició cancel·lada hauria penjat les següents.
+
+**Verificat realment:** vegeu [CURRENT_STATE](../CURRENT_STATE.md). **No verificat:** una crida
+autenticada pel Worker publicat i el comportament de Claude amb les regles.
+
+**Preguntes de comprensió:**
+1. Per què la clau de Garmin és un secret del Worker i no una fila a Neon?
+2. Què passaria amb l'entrenador si Garmin estigués caigut, i per què hem decidit que l'eina
+   retorni un error en lloc de dades parcials?
+3. Per què no n'hi ha prou que les proves amb el Garmin simulat passin per dir que funciona?
+
+Cap concepte es marca com a après sense confirmació de l'usuari.
