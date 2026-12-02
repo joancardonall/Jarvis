@@ -40,7 +40,7 @@ funcionalitat d'ús real és l'**entrenador personal**):
    desplegada): còpia, migracions 006 i 007, deploy, prova a l'iPhone (mode avió inclòs),
    Skill actualitzada i, després, importar Hevy. Segona revisió dels canvis d'autenticació: en curs.
 3. Entrenador personal (D033, [COACH](COACH.md)): la part de Garmin en directe està
-   **desplegada** des del 2026-12-02 (pendent de provar amb Claude i de revisar les regles);
+   **desplegada i verificada amb Claude** el 2026-12-02 (pendent de revisar les regles);
    el gimnàs (tres eines de lectura) hi està integrat al codi però no desplegat. Abast original: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de
    Google Calendar (connector de Claude) + feines amb data de lliurament i el seu procés a
    Jarvis.

@@ -23,7 +23,7 @@ connexió amb Claude Code, ara disponible; només dades fictícies i pla Free.
 **Implementat i verificat en local el 2026-12-02, NO desplegat (D034):** app de gimnàs
 (`/gym/`), sincronització, tokens limitats, tres eines d'entrenador (26 eines en total) i
 importació de Hevy; vegeu [la secció](#app-de-gimnàs-d034--implementada-i-verificada-en-local-no-desplegada).
-**Desplegat el 2026-12-02 (D033), pendent de provar amb Claude:** entrenador personal amb dades
+**Desplegat i verificat per l'usuari amb Claude el 2026-12-02 (D033):** entrenador personal amb dades
 de Garmin en directe (4 eines de només lectura, 23 en aquell moment). **Publicat i verificat:** crear i recuperar projectes amb OAuth de GitHub (D023), des de Claude
 web/app i Claude Code. **Publicat el 2026-11-25, pendent de validar amb els clients:** llistar i editar projectes,
 tasques, notes i resum diari (D024–D026). Telegram implementat però no configurat.
@@ -118,7 +118,7 @@ trencaria tots els inicis de sessió OAuth), `gym:install` i `gym:build`, proves
 separada el deploy. No cal canviar res a l'OAuth App de GitHub: el seu retorn continua sent
 `/oauth/callback`.
 
-## Entrenador personal amb Garmin en directe (D033) — desplegat el 2026-12-02; prova amb Claude pendent
+## Entrenador personal amb Garmin en directe (D033) — desplegat i verificat amb Claude el 2026-12-02
 
 Aprovat per l'usuari el 2026-12-02 (opció A, consulta en directe; «pots fer tot el que
 necessitis»). Branca `feat/garmin-coach`. Implementat per un subagent, amb dues revisions
@@ -153,16 +153,16 @@ falla, l'eina sencera retorna l'error (sense resultats parcials).
 | Desplegament | `npm test` llegit abans; després `wrangler secret put GARMIN_API_KEY` i, en una ordre a part, `wrangler deploy`: versió **`16e6fd38-20b7-4567-a0c2-537e8638fc35`**. Versió anterior (per desfer): `3bf61c53-320c-4b13-bbbd-92537c2de669` |
 | Des de fora | `/health` 200; `/mcp` i `/api/v1/garmin/*` sense token o amb token fals 401; metadades OAuth 200 |
 
+**Verificat per l'usuari (2026-12-02, després del desplegament de la versió `16e6fd38`):** en un
+xat real amb Claude, les eines de Garmin funcionen i retornen les seves dades a través del Worker
+publicat. Confirmat per l'usuari («ja ho he provat i funciona»); l'agent no ha vist la conversa.
+
 **No verificat:**
-- **Una crida autenticada a les eines pel Worker publicat** (Garmin cridat des de Cloudflare amb
-  la clau real). Des de la xarxa de l'agent, algunes adreces de Cloudflare no responien el
-  2026-12-02 al vespre i el servidor MCP de la sessió no va poder connectar; el Worker sí que
-  respon per altres adreces. Passos a [DEVELOPMENT](DEVELOPMENT.md).
-- Si Claude segueix les regles d'entrenador (cal provar-ho en un xat real, amb la Skill pujada).
+- Una avaluació sistemàtica de les cinc regles d'entrenador (quines preguntes es van fer i si
+  Claude les va seguir totes no consta).
 - `test:postgres` i `test:ops` no s'han executat en aquesta branca (no toca la base de dades).
 
-**Pendent de l'usuari:** pujar la Skill nova, obrir un xat nou i provar («com he dormit?», «què
-entreno avui?»); revisar les cinc regles d'entrenador de [COACH](COACH.md); renovar la clau de
+**Pendent de l'usuari:** pujar la Skill nova si encara no s'ha fet; revisar les cinc regles d'entrenador de [COACH](COACH.md); renovar la clau de
 Garmin abans que caduqui (2027-12 com a màxim). **Integració amb D034:** `feat/gym-app` ja incorpora aquesta
 branca (un sol Worker). Un token `gym` rep `403 insufficient_scope` a `/mcp` i a la resta de rutes (provat) i, per
 la mateixa regla de prefix, a `/api/v1/garmin/*` (sense prova pròpia; vegeu la secció de D034), i el text de la guia es va ajustar al límit de les proves
