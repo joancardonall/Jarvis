@@ -222,12 +222,17 @@ He iniciat jo aquesta connexió ara mateix i vull donar-hi accés.</label></p>
 <button type="submit">Continuar amb GitHub</button></form>`, 200,
   [setCookie(CSRF_COOKIE, csrf, LOGIN_TTL_MS / 1000, 'Strict')],
   // The gym app opens this page as a top-level navigation, never as a popup. noopener-allow-popups
-  // puts the page in its own browsing context group even when a same-origin page opened it, so a
-  // script in the app cannot keep a handle to it and read or drive its form. A browser that does
-  // not know the value treats it as unsafe-none, which still differs from the app's own COOP
-  // (same-origin), so the popup is severed there too. Never use COOP "same-origin" here: it would
-  // match the app's and keep a popup scriptable. Not applied to the other consent pages: Claude may
-  // open them in a popup and rely on the opener when its own callback page loads.
+  // asks the browser to put the page in its own browsing context group even when a same-origin
+  // page opened it, so a script in the app cannot keep a handle to it and drive its form. A browser
+  // that does not know the value treats it as unsafe-none, which still differs from the app's own
+  // COOP (same-origin). Never use COOP "same-origin" here: it would match the app's and keep a
+  // popup scriptable. Not applied to the other consent pages: Claude may open them in a popup and
+  // rely on the opener when its own callback page loads.
+  // Defence in depth, not a guarantee (second review, 2026-12-02; not tested in a real browser): it
+  // assumes every document of the app carries the app's COOP. A script already running in the app
+  // could get a document of this origin served without it (for example through the service worker
+  // cache) and then script a popup of a consent page that sends no COOP. Codes still only go to
+  // Claude, loopback or /gym/callback. See the residual risks in docs/SECURITY_PRIVACY.md.
   gym ? { 'Cross-Origin-Opener-Policy': 'noopener-allow-popups' } : {});
 }
 
