@@ -25,6 +25,7 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
     ['exercise', { ...exercise(), name: '   ' }],
     ['exercise', { ...exercise(), name: 'x'.repeat(101) }],
     ['exercise', { ...exercise(), name: 'Nul\u0000name' }],
+    ['exercise', { ...exercise(), name: 'Lone \ud800 surrogate' }],
     ['exercise', { ...exercise(), rest_seconds: 3601 }],
     ['exercise', { ...exercise(), rest_seconds: 1.5 }],
     ['exercise', { ...exercise(), status: 'deleted' }],
@@ -40,6 +41,7 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
     ['template', template(bench.id, { exercises: Array(51).fill({ exercise_id: bench.id, sets: 3, rest_seconds: null }) })],
     ['template', template(bench.id, { folder: 'x'.repeat(101) })],
     ['template', template(bench.id, { exercises: [{ exercise_id: bench.id, sets: 3 }] })],
+    ['template', template(bench.id, { folder: 'Lone \udc00' })],
     ['workout', { ...good, id: crypto.randomUUID(), ended_at: at(1) }],
     ['workout', { ...good, id: crypto.randomUUID(), source: 'strong' }],
     ['workout', { ...good, id: crypto.randomUUID(), status: 'active' }],
@@ -70,6 +72,15 @@ test('sync validation: each invalid item is rejected on its own; a malformed bod
   // Upper-case ids are stored and answered in lower case, as PostgreSQL returns them.
   const upper = exercise({ id: crypto.randomUUID().toUpperCase() });
   assert.deepEqual((await gym.sync(ownerA, { exercises: [upper] })).accepted.exercises, [upper.id.toLowerCase()]);
+  // Lone UTF-16 surrogates (JSON allows them, PostgreSQL jsonb does not) fail only their own item.
+  const halfEmoji = workout([set(bench.id)], { notes: 'Half an emoji \ud83d' });
+  const loneInSet = workout([set(bench.id, { notes: 'Lone \ud800 surrogate' })]);
+  const surrogates = await gym.sync(ownerA, { workouts: [halfEmoji, loneInSet] });
+  assert.deepEqual(surrogates.rejected, [{ type: 'workout', id: halfEmoji.id, reason: 'invalid_item' },
+    { type: 'workout', id: loneInSet.id, reason: 'invalid_item' }]);
+  // A complete surrogate pair (an emoji) is well-formed text and is accepted.
+  const emoji = exercise({ name: 'Synthetic Press \u{1F4AA}' });
+  assert.deepEqual((await gym.sync(ownerA, { exercises: [emoji] })).accepted.exercises, [emoji.id]);
 
   // A phone clock far in the future would win forever: refused.
   const future = exercise({ updated_at: new Date(gymNow + 2 * 86400_000).toISOString() });

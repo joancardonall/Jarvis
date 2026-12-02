@@ -452,8 +452,12 @@ test('stored text cannot forge summary sections or break storage', async () => {
   // (Looked up by content: two tasks created in the same millisecond have no guaranteed order.)
   assert.equal(summary.due_today.some(task => task.title.includes('\n')), true);
 
-  // NUL characters and absurd years are refused as invalid input instead of failing in the database.
+  // NUL characters, lone UTF-16 surrogates and absurd years are refused as invalid input instead of
+  // failing (or being silently altered) in the database.
   for (const attempt of [() => services.tasks.create(ownerA, { title: 'a\u0000b' }),
+    () => services.tasks.create(ownerA, { title: 'lone \ud800 high' }),
+    () => services.notes.create(ownerA, { kind: 'note', content: 'lone \udc00 low' }),
+    () => services.projects.list(ownerA, { query: '\ud83d' }),
     () => services.projects.list(ownerA, { query: 'a\u0000b' }), () => services.notes.search(ownerA, { query: '\u0000' }),
     () => services.notes.create(ownerA, { kind: 'note', content: 'x', source: '\u0000' }),
     () => services.tasks.create(ownerA, { title: 'x', due_date: '0000-01-01' }),

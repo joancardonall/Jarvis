@@ -10,11 +10,15 @@ export const uuid = z.string().uuid();
 export const idempotencyKey = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
 export const priority = z.enum(PRIORITIES);
 export const limit = z.number().int().min(1).max(200);
-// PostgreSQL text cannot contain the NUL character; reject it here instead of failing in the database.
-const noNul = value => !value.includes('\u0000');
-export const text = max => z.string().max(max).refine(noNul);
-export const requiredText = max => z.string().min(1).max(max).refine(value => noNul(value) && value.trim().length > 0);
-export const searchText = z.string().min(1).max(100).refine(noNul);
+// Text PostgreSQL can store exactly, checked here instead of failing in the database:
+// * no NUL character (PostgreSQL text cannot contain it);
+// * well-formed UTF-16, i.e. no lone surrogate such as "\ud800" (JSON allows it). In a jsonb
+//   parameter PostgreSQL rejects it and the whole statement (a whole gym sync batch) fails; in a
+//   text parameter the driver silently turns it into U+FFFD, so what is stored is not what was sent.
+const storable = value => !value.includes('\u0000') && value.isWellFormed();
+export const text = max => z.string().max(max).refine(storable);
+export const requiredText = max => z.string().min(1).max(max).refine(value => storable(value) && value.trim().length > 0);
+export const searchText = z.string().min(1).max(100).refine(storable);
 
 // Calendar date "YYYY-MM-DD" (no time, no time zone): a due date means "that day in Madrid".
 // Impossible dates such as 2026-02-30 are rejected instead of silently rolling over.
