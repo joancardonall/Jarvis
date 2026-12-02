@@ -149,3 +149,37 @@ describe('exercises and templates', () => {
     expect((await db.outbox.get(`template:${tid}`))?.rev).toBe(2)
   })
 })
+
+// Regressions found by the end-to-end contract test against the real Worker (src/integration/).
+describe('values always within what the server accepts', () => {
+  it('a set added to a finished workout is done AND has a completion time (completed_at is what counts)', async () => {
+    await db.workouts.add(workout('w', 1_000))
+    await addSet('w', 0, 'B')
+    const [added] = await db.sets.toArray()
+    expect(added).toMatchObject({ done: true, completedAt: 1_000 + 3_600_000 })
+  })
+
+  it('clamps typed values to the server ranges instead of producing a workout the server would refuse', async () => {
+    await db.workouts.add({ ...workout('w', 1, 'active'), endedAt: undefined })
+    await db.sets.add(set('s', 'B', 0, false))
+    await updateSet('s', { weight: 99_999, reps: 99_999, seconds: 9_999_999 })
+    expect(await db.sets.get('s')).toMatchObject({ weight: 1000, reps: 1000, seconds: 86_400 })
+    await updateSet('s', { weight: undefined })
+    expect((await db.sets.get('s'))!.weight).toBeUndefined()
+  })
+
+  it('a workout whose title was cleared while training is finished with a name', async () => {
+    await db.workouts.add({ ...workout('w', 1, 'active'), name: '  ', endedAt: undefined })
+    await db.sets.add(set('s', 'B', 0, true))
+    expect(await finishWorkout('w')).toBe('saved')
+    expect((await db.workouts.get('w'))!.name).toBe('Workout')
+  })
+
+  it('templates stay within 1–20 sets and 50 exercises', async () => {
+    const id = await saveTemplate({ name: 'Big', exercises: Array.from({ length: 60 }, (_, i) => ({ exerciseId: `e${i}`, sets: i === 0 ? 0 : 99 })) })
+    const t = (await db.templates.get(id))!
+    expect(t.exercises).toHaveLength(50)
+    expect(t.exercises[0].sets).toBe(1)
+    expect(t.exercises[1].sets).toBe(20)
+  })
+})

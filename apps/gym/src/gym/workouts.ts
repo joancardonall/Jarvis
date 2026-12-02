@@ -15,6 +15,7 @@ import {
 } from '../db/schema'
 import { nameKey } from '../lib/exerciseCatalog'
 import { enqueue } from '../sync/outbox'
+import { MAX_TEMPLATE_EXERCISES, MAX_TEMPLATE_SETS, SET_LIMITS } from '../sync/wire'
 
 export async function getActiveWorkoutId(): Promise<ID | undefined> {
   const id = (await db.meta.get(META_ACTIVE_WORKOUT))?.value as ID | undefined
@@ -94,10 +95,20 @@ async function exerciseSets(workoutId: ID, exerciseOrder: number) {
   return sets.sort((a, b) => a.setNumber - b.setNumber)
 }
 
-/** Sets added to a finished workout count as done straight away: a finished workout only holds completed sets. */
-async function isFinished(workoutId: ID): Promise<boolean> {
+/**
+ * Sets added to a finished workout count as done straight away: a finished workout only holds completed sets.
+ * They also get a completion time, because for the server and the shared calculations (src/gym-calc.js) a set is
+ * done only when `completed_at` is set. Returns undefined for the in-progress workout (sets start unchecked).
+ */
+async function completionFor(workoutId: ID): Promise<{ done: boolean; completedAt?: number }> {
   const w = await db.workouts.get(workoutId)
-  return !!w && w.status !== 'active'
+  if (!w || w.status === 'active') return { done: false }
+  return { done: true, completedAt: w.endedAt ?? Date.now() }
+}
+
+/** Keeps a typed value inside the range the server accepts (a typo such as 10000 kg would block the upload). */
+function clampSetValue(value: number | undefined, { min, max }: { min: number; max: number }): number | undefined {
+  return value === undefined ? undefined : Math.min(max, Math.max(min, value))
 }
 
 export async function addExercise(workoutId: ID, exerciseId: ID): Promise<void> {
@@ -106,9 +117,9 @@ export async function addExercise(workoutId: ID, exerciseId: ID): Promise<void> 
     const order = all.length ? Math.max(...all.map((s) => s.exerciseOrder)) + 1 : 0
     const prev = await previousSets(exerciseId, workoutId)
     const kinds: SetKind[] = prev.length ? prev.map((s) => s.kind ?? 'normal') : ['normal']
-    const done = await isFinished(workoutId)
+    const completion = await completionFor(workoutId)
     await db.sets.bulkAdd(
-      kinds.map((kind, i) => ({ id: newId(), workoutId, exerciseId, exerciseOrder: order, setNumber: i + 1, kind, done })),
+      kinds.map((kind, i) => ({ id: newId(), workoutId, exerciseId, exerciseOrder: order, setNumber: i + 1, kind, ...completion })),
     )
     await touchWorkout(workoutId)
   })
@@ -124,7 +135,7 @@ export async function addSet(workoutId: ID, exerciseOrder: number, exerciseId: I
       exerciseOrder,
       setNumber: (sets.at(-1)?.setNumber ?? 0) + 1,
       kind: 'normal',
-      done: await isFinished(workoutId),
+      ...(await completionFor(workoutId)),
     })
     await touchWorkout(workoutId)
   })
@@ -202,7 +213,11 @@ export async function updateSet(setId: ID, patch: SetPatch): Promise<void> {
   await db.transaction('rw', editTables(), async () => {
     const set = await db.sets.get(setId)
     if (!set) return
-    await db.sets.update(setId, patch)
+    const safe: SetPatch = { ...patch }
+    if ('weight' in patch) safe.weight = clampSetValue(patch.weight, SET_LIMITS.weightKg)
+    if ('reps' in patch) safe.reps = clampSetValue(patch.reps, SET_LIMITS.reps)
+    if ('seconds' in patch) safe.seconds = clampSetValue(patch.seconds, SET_LIMITS.seconds)
+    await db.sets.update(setId, safe)
     await touchWorkout(set.workoutId)
   })
 }
@@ -277,7 +292,9 @@ export async function finishWorkout(workoutId: ID): Promise<'saved' | 'discarded
       counters.set(o, n)
       if (o !== s.exerciseOrder || n !== s.setNumber) await db.sets.update(s.id, { exerciseOrder: o, setNumber: n })
     }
-    await db.workouts.update(workoutId, { endedAt: now, status: 'done', updatedAt: now })
+    // The title can be cleared while training; the server needs a non-blank name.
+    const name = (await db.workouts.get(workoutId))?.name.trim() ? undefined : 'Workout'
+    await db.workouts.update(workoutId, { endedAt: now, status: 'done', updatedAt: now, ...(name ? { name } : {}) })
     await enqueue('workout', workoutId, now)
     return 'saved'
   })
@@ -323,7 +340,11 @@ export async function saveWorkoutAsTemplate(workoutId: ID): Promise<ID> {
       name: w?.name ?? 'Template',
       status: 'active',
       updatedAt: now,
-      exercises: [...byOrder.entries()].sort((a, b) => a[0] - b[0]).map(([, e]) => e),
+      // Within the server's template limits (contract: 1–20 sets, at most 50 exercises).
+      exercises: [...byOrder.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .slice(0, MAX_TEMPLATE_EXERCISES)
+        .map(([, e]) => ({ ...e, sets: Math.min(e.sets, MAX_TEMPLATE_SETS) })),
     })
     await enqueue('template', id, now)
     return id

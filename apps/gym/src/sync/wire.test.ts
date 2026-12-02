@@ -71,8 +71,22 @@ describe('validation of server data', () => {
     expect(validateWorkout({ ...w, source: 'strong' })).toBeNull()
     expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], rpe: 7.3 }] })).toBeNull()
     expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], kind: 'dropset' }] })).toBeNull()
-    expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], set_number: 0 }] })).toBeNull()
+    expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], set_number: -1 }] })).toBeNull()
+    expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], weight_kg: 1000.5 }] })).toBeNull()
+    expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], weight_kg: -500.5 }] })).toBeNull()
     expect(validateTemplate({ ...contract.templates[0], exercises: [{ exercise_id: bench.id, sets: 'three' }] })).toBeNull()
+  })
+
+  it('accepts every value the server validation allows (src/gym.js), so nothing it stores is dropped', () => {
+    // Regression: the app used to drop exercises without rest and sets numbered from 0 or with negative load
+    // (assisted machines), all of which the server and the Hevy importer may store.
+    const exercise = validateExercise({ ...bench, rest_seconds: null })
+    expect(exercise).not.toBeNull()
+    expect(exerciseFromWire(exercise!).restSeconds).toBe(180)
+    const w = contract.workouts[0]
+    for (const patch of [{ set_number: 0 }, { exercise_order: 999 }, { weight_kg: -500 }, { weight_kg: 1000 }, { reps: 1000 }, { seconds: 86400 }]) {
+      expect(validateWorkout({ ...w, sets: [{ ...w.sets[0], ...patch }] })).not.toBeNull()
+    }
   })
 
   it('copies only known fields (no prototype tricks, no extra properties)', () => {
