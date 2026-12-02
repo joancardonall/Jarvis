@@ -73,6 +73,8 @@ const HEVY_NAMES = [
   ['Triceps Pushdown (Cable - Straight Bar)', 'triceps', [], 'weight_reps'],
   ['Chest Dip (Weighted)', 'chest', ['shoulders', 'triceps'], 'bodyweight_plus'],
   ['Hip Thrust (Barbell)', 'glutes', ['hamstrings'], 'weight_reps'],
+  ['Hip Abduction (Machine)', 'glutes', [], 'weight_reps'],
+  ['Hip Adduction (Machine)', 'other', [], 'weight_reps'], // no adductor group: stays "other"
   ['Seated Calf Raise (Machine)', 'calves', [], 'weight_reps'],
   ['Leg Curl (Machine)', 'hamstrings', [], 'weight_reps'],
   ['Face Pull (Cable)', 'shoulders', ['upper_back'], 'weight_reps'],
