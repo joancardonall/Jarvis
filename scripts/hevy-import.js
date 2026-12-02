@@ -290,7 +290,9 @@ export function planImport(parsed, { owner, existingExercises, existingExternalI
     for (const entry of item.exercises) {
       if (exerciseIds.has(entry.key)) continue;
       const existing = byName.get(entry.key);
-      // The id a previous run would have created: still found if the user renamed it in the app.
+      // The id a previous run would have created (deterministic). The app cannot rename exercises, so
+      // this is only a safety net for a stored name that no longer matches the file's (another sync
+      // client with a full token wrote a different name): the exercise is reused, never duplicated.
       const own = byId.get(deterministicUuid(owner, 'exercise', entry.key));
       const found = existing ?? own;
       if (found) {
