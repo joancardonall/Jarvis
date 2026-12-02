@@ -33,9 +33,11 @@ funcionalitat d'ús real és l'**entrenador personal**):
 1. Fer l'avaluació manual de les 12 frases de D031 (passos a
    [DEVELOPMENT](DEVELOPMENT.md#memòria-de-treball--d031)) i validar D027–D028 amb clients reals.
 2. App de gimnàs ([GYM_APP](GYM_APP.md), aprovada el 2026-12-02, en implementació).
-3. Entrenador personal: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de
+3. Entrenador personal (D033, [COACH](COACH.md)): la part de Garmin en directe està
+   **desplegada** des del 2026-12-02 (pendent de provar amb Claude i de revisar les regles);
+   falta unir-hi el gimnàs quan es desplegui. Abast original: gimnàs + Garmin (activitats, salut, fatiga, HRV) + disponibilitat de
    Google Calendar (connector de Claude) + feines amb data de lliurament i el seu procés a
-   Jarvis. **Abast pendent de definir**; primer, verificar com s'accedeix a Garmin (D030).
+   Jarvis.
 4. Aparcat: resum del matí amb una tasca programada de Claude; decidir després si el Cron
    Trigger i Telegram es mantenen.
 5. Més endavant: «llegir només el necessari» (índex lleuger a l'overview quan hi hagi moltes
@@ -111,7 +113,8 @@ Estat executable i verificacions a [CURRENT_STATE.md](CURRENT_STATE.md).
 ## Fase 5 — Garmin i ampliacions
 
 - Gmail i documents: amb els connectors de Claude, no al backend (D030).
-- Garmin: només si cal i no hi ha connector; verificar l'accés real abans d'implementar.
+- Garmin: **fet** amb la Personal API oficial en directe (D033); una còpia a Neon només si la
+  consulta en directe no n'hi ha prou.
 
 ## No fer fins que hi hagi necessitat demostrada
 
