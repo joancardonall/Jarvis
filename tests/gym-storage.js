@@ -154,11 +154,14 @@ export async function exerciseGymStorage(storage, owner, stranger) {
   assert.deepEqual((await gym.listWorkouts(owner, { from: at(6), to: at(7), status: 'discarded' })).workouts.map(item => item.id), [fine.id]);
   assert.equal((await gym.listWorkouts(owner, { from: at(1), to: at(28) })).workouts[0].sets, undefined);
   assert.equal((await gym.listWorkouts(owner, { from: at(1), to: at(28), limit: 1 })).truncated, true);
+  // Newest first: a limit keeps the latest workouts.
+  const newest = await gym.listWorkouts(owner, { from: at(1), to: at(28), order: 'newest', limit: 2 });
+  assert.deepEqual([newest.workouts.map(item => item.id), newest.truncated], [[pull.id, imported.id], true]);
 
   // Exercise history: active sets in done workouts, oldest first, with the workout start.
   const history = await gym.exerciseHistory(owner, { exercise_id: bench.id });
-  assert.deepEqual(history.sets.map(item => [item.workout_id, item.started_at, item.weight_kg]),
-    [[w1.id, at(2), 82.5], [w1.id, at(2), 87.5], [imported.id, at(7, 9), 60]]);
+  assert.deepEqual(history.sets.map(item => [item.workout_id, item.started_at, item.ended_at, item.weight_kg]),
+    [[w1.id, at(2), at(2, 11), 82.5], [w1.id, at(2), at(2, 11), 87.5], [imported.id, at(7, 9), at(7, 10), 60]]);
   assert.deepEqual((await gym.exerciseHistory(owner, { exercise_id: squat.id })).sets.map(item => item.id), [s4.id]);
   assert.deepEqual((await gym.exerciseHistory(stranger, { exercise_id: bench.id })).sets, []);
   assert.deepEqual((await gym.listExercises(owner, { status: 'all' })).exercises.map(item => item.name),

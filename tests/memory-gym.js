@@ -97,10 +97,11 @@ export function memoryGym() {
             a.set_number - b.set_number || a.id.localeCompare(b.id))),
       };
     },
-    async listGymWorkouts(owner, { from, to, status = 'done', limit }) {
+    async listGymWorkouts(owner, { from, to, status = 'done', limit, newestFirst = false }) {
+      const direction = newestFirst ? -1 : 1;
       return copy(workouts.filter(row => row.owner_id === owner && time(row.started_at) >= time(from) &&
         time(row.started_at) < time(to) && (status === null || row.status === status))
-        .sort((a, b) => time(a.started_at) - time(b.started_at) || a.id.localeCompare(b.id)).slice(0, limit));
+        .sort((a, b) => direction * (time(a.started_at) - time(b.started_at) || a.id.localeCompare(b.id))).slice(0, limit));
     },
     async listGymSets(owner, workoutIds) {
       return copy(sets.filter(row => row.owner_id === owner && workoutIds.includes(row.workout_id) && row.status === 'active')
@@ -112,11 +113,10 @@ export function memoryGym() {
         .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)).slice(0, limit));
     },
     async listGymExerciseSets(owner, exerciseId, { limit }) {
-      const started = new Map(workouts.filter(row => row.owner_id === owner && row.status === 'done')
-        .map(row => [row.id, row.started_at]));
+      const done = new Map(workouts.filter(row => row.owner_id === owner && row.status === 'done').map(row => [row.id, row]));
       return copy(sets.filter(row => row.owner_id === owner && row.exercise_id === exerciseId && row.status === 'active' &&
-        started.has(row.workout_id))
-        .map(row => ({ ...row, started_at: started.get(row.workout_id) }))
+        done.has(row.workout_id))
+        .map(row => ({ ...row, started_at: done.get(row.workout_id).started_at, ended_at: done.get(row.workout_id).ended_at }))
         .sort((a, b) => time(a.started_at) - time(b.started_at) || a.workout_id.localeCompare(b.workout_id) ||
           a.exercise_order - b.exercise_order || a.set_number - b.set_number || a.id.localeCompare(b.id)).slice(0, limit));
     },
