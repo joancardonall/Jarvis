@@ -4,6 +4,7 @@ import { createNoteService, noteView } from './notes.js';
 import { createCourseService, courseView, groupView } from './courses.js';
 import { createSummaryService } from './summary.js';
 import { createGymService } from './gym.js';
+import { createCoachService } from './gym-coach.js';
 import { parse } from './validation.js';
 
 // Kept small enough for one response of the database driver and of an MCP client.
@@ -15,13 +16,16 @@ const EXPORT_VIEWS = { projects: projectView, tasks: taskView, notes: noteView, 
 // directly, so the two transports can never disagree about rules or ownership.
 export function createServices(repository, clock = Date.now) {
   const projects = createProjectService(repository, clock);
+  const gym = createGymService(repository, clock);
   return {
     projects,
     tasks: createTaskService(repository, clock),
     notes: createNoteService(repository, clock),
     courses: createCourseService(repository, clock),
     summary: createSummaryService(repository, clock),
-    gym: createGymService(repository, clock),
+    gym,
+    // Read-only training summaries for Claude, built on the gym service's owner-scoped reads.
+    coach: createCoachService(gym, clock),
     // Everything a new conversation needs about one project, in a single call.
     async overview(owner, input) {
       const { project_id } = parse(projectLookup, input, 'invalid_project_id');
