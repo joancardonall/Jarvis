@@ -8,7 +8,7 @@ import { exerciseDomainStorage } from './domain-storage.js';
 import { setup, ownerA, ownerB } from './helpers.js';
 import { exerciseGrantStorage } from './grant-storage.js';
 import { gymOperations, UPSERT_GYM_EXERCISE } from '../src/gym-repository.js';
-import { createGymService } from '../src/gym.js';
+import { createGymService, decodeCursor, encodeCursor } from '../src/gym.js';
 import { allChanges, at, exercise, exerciseGymStorage, gymNow, pgTransaction, set, workout } from './gym-storage.js';
 
 // Never infer a test target from DATABASE_URL. Require an explicitly dedicated loopback DB.
@@ -211,6 +211,7 @@ test('real PostgreSQL: migration 006 on existing data; gym sync follows the shar
     await pool.query(`INSERT INTO oauth_grants (id, owner_id, client_hash, redirect_uri, code_hash, code_challenge, code_expires_at)
       VALUES ($1, $2, $3, 'https://claude.ai/api/mcp/auth_callback', $4, $5, now())`, [legacy, ownerA, 'c'.repeat(64), 'd'.repeat(64), 'k'.repeat(43)]);
     await pool.query(await sql('006_gym.sql'));
+    await pool.query(await sql('007_gym_sync_epoch.sql'));
     assert.equal((await pool.query('SELECT audience FROM oauth_grants WHERE id = $1', [legacy])).rows[0].audience, 'full');
 
     const storage = gymOperations(run, pgTransaction(acquire));
@@ -273,6 +274,12 @@ test('real PostgreSQL: migration 006 on existing data; gym sync follows the shar
     // The cursor never skips a row: while an older transaction is still open, rows committed by a
     // newer one are held back; once the older one commits, both appear, in order.
     const { cursor } = await allChanges(gym, ownerA);
+    // The cursor carries this database's identifier (migration 007); the same position with another
+    // identifier is refused.
+    const [{ epoch }] = (await pool.query('SELECT epoch::text FROM gym_sync_epoch')).rows;
+    assert.equal(decodeCursor(cursor).epoch, epoch.replaceAll('-', ''));
+    await assert.rejects(gym.changes(ownerA, { cursor: encodeCursor({ ...decodeCursor(cursor), epoch: crypto.randomUUID() }) }),
+      { status: 422, code: 'invalid_cursor' });
     const slow = await pool.connect();
     try {
       await slow.query('BEGIN');

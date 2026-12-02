@@ -38,7 +38,7 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     await migrate(migrator);
     await migrate(migrator); // checksum ledger makes a repeated invocation safe
     assert.deepEqual((await migrator.query('SELECT version FROM jarvis_migrations ORDER BY version')).rows.map(row => row.version),
-      ['001', '002', '003', '004', '005', '006']);
+      ['001', '002', '003', '004', '005', '006', '007']);
     await grantRuntime(migrator);
     // A database migrated before 006 had UPDATE on the whole oauth_grants table: granting again
     // narrows it to the token columns (checked by the negative permissions below).
@@ -112,7 +112,8 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       'TRUNCATE gym_sets', `UPDATE gym_exercises SET owner_id='${ownerB}'`, `UPDATE gym_templates SET owner_id='${ownerB}'`,
       `UPDATE gym_workouts SET owner_id='${ownerB}'`, `UPDATE gym_sets SET owner_id='${ownerB}'`, 'UPDATE gym_sets SET workout_id=workout_id',
       'UPDATE gym_sets SET id=id', 'UPDATE gym_workouts SET id=id', 'UPDATE gym_exercises SET id=id',
-      "SELECT setval('gym_receive_seq', 1)", 'ALTER SEQUENCE gym_receive_seq RESTART', 'DROP TABLE gym_sets',
+      "SELECT setval('gym_receive_seq', 1)", 'UPDATE gym_sync_epoch SET epoch = gen_random_uuid()',
+      'INSERT INTO gym_sync_epoch DEFAULT VALUES', 'DELETE FROM gym_sync_epoch', 'TRUNCATE gym_sync_epoch', 'ALTER SEQUENCE gym_receive_seq RESTART', 'DROP TABLE gym_sets',
       // OAuth (narrowed in 006): who owns a connection and what it may reach are fixed at creation.
       "UPDATE oauth_grants SET audience='full'", `UPDATE oauth_grants SET owner_id='${ownerB}'`,
       'UPDATE oauth_grants SET redirect_uri=redirect_uri', 'UPDATE oauth_grants SET client_hash=client_hash',
@@ -176,6 +177,21 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       assert.deepEqual(received.items.filter(entry => entry.type === 'workout').map(entry => entry.item.id).sort(), expected('gym_workouts'));
       const activeSets = snapshot.payload.gym_sets.filter(row => row.owner_id === owner && row.status === 'active').length;
       assert.equal(received.items.filter(entry => entry.type === 'workout').reduce((sum, entry) => sum + entry.item.sets.length, 0), activeSets);
+    }
+    // Each database has its own sync identifier (migration 007), which is not in the backup: a phone
+    // holding a cursor of the original database gets invalid_cursor from the restored one (and the
+    // app then pulls everything again, as above) instead of silently receiving nothing.
+    assert.equal(JSON.stringify(snapshot.payload).includes('gym_sync_epoch'), false);
+    const epochOf = async client => (await client.query('SELECT epoch::text FROM gym_sync_epoch')).rows.map(row => row.epoch);
+    const [originalEpoch, restoredEpoch] = [await epochOf(migrator), await epochOf(restore)];
+    assert.equal(originalEpoch.length, 1);
+    assert.equal(restoredEpoch.length, 1);
+    assert.notEqual(originalEpoch[0], restoredEpoch[0]);
+    const originalGym = createGymService(gymStorage, () => gymNow);
+    for (const owner of [ownerA, ownerC]) {
+      const phoneCursor = (await allChanges(originalGym, owner, 50)).cursor;
+      assert.deepEqual((await originalGym.changes(owner, { cursor: phoneCursor })).exercises, []); // valid where it was issued
+      await assert.rejects(restoredGym.changes(owner, { cursor: phoneCursor }), { status: 422, code: 'invalid_cursor' });
     }
     await assert.rejects(restoreData(restore, snapshot), /restore_database_not_empty/);
     assert.equal((await restore.query('SELECT count(*) FROM oauth_grants')).rows[0].count, '0');

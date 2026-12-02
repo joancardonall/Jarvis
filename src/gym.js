@@ -107,21 +107,26 @@ const exerciseListInput = z.object({ status: z.enum(['active', 'archived', 'all'
   limit: z.number().int().min(1).max(1000).optional() }).strict();
 const exerciseHistoryInput = z.object({ exercise_id: id, limit: z.number().int().min(1).max(5000).optional() }).strict();
 
-// --- Cursor of GET /changes: opaque for the client, "v1.<xid>.<seq>" in base64url for the server.
+// --- Cursor of GET /changes: opaque for the client, "v2.<epoch>.<xid>.<seq>" in base64url for the
+// server. (xid, seq) is a position in ONE database; <epoch> is that database's random identifier
+// (migration 007, 32 hex digits without dashes). A cursor of another database (for example the one a
+// backup was taken from, before a restore) or of an older version (v1, without epoch) is refused
+// with 422 invalid_cursor, and the app then downloads everything again.
 const MAX_XID = 2n ** 64n - 1n;
 const MAX_SEQ = 2n ** 63n - 1n;
 const START = { xid: '0', seq: '0' };
-export function encodeCursor({ xid, seq }) {
-  return btoa(`v1.${xid}.${seq}`).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+const epochKey = epoch => String(epoch).replaceAll('-', '').toLowerCase();
+export function encodeCursor({ epoch, xid, seq }) {
+  return btoa(`v2.${epochKey(epoch)}.${xid}.${seq}`).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
 export function decodeCursor(cursor) {
-  if (!/^[A-Za-z0-9_-]{1,80}$/.test(cursor)) throw new AppError(422, 'invalid_cursor');
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(cursor)) throw new AppError(422, 'invalid_cursor');
   let decoded;
   try { decoded = atob(cursor.replaceAll('-', '+').replaceAll('_', '/')); }
   catch { throw new AppError(422, 'invalid_cursor'); }
-  const match = /^v1\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,18})$/.exec(decoded);
-  if (!match || BigInt(match[1]) > MAX_XID || BigInt(match[2]) > MAX_SEQ) throw new AppError(422, 'invalid_cursor');
-  return { xid: match[1], seq: match[2] };
+  const match = /^v2\.([0-9a-f]{32})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,18})$/.exec(decoded);
+  if (!match || BigInt(match[2]) > MAX_XID || BigInt(match[3]) > MAX_SEQ) throw new AppError(422, 'invalid_cursor');
+  return { epoch: match[1], xid: match[2], seq: match[3] };
 }
 const compareMarker = (a, b) => {
   const xid = BigInt(a.cursor_xid) - BigInt(b.cursor_xid);
@@ -200,6 +205,9 @@ export function createGymService(repository, clock = Date.now) {
       const after = cursor === undefined ? START : decodeCursor(cursor);
       const now = clock();
       const page = await repository.gymChanges(owner, { after, limit: max + 1 });
+      // Read in the same snapshot as the rows: a cursor of another database is never trusted.
+      const epoch = epochKey(page.epoch);
+      if (cursor !== undefined && after.epoch !== epoch) throw new AppError(422, 'invalid_cursor');
       // Each table already comes sorted and limited; merging them gives the global order.
       const items = [
         ...page.exercises.map(row => ({ list: 'exercises', row })),
@@ -213,7 +221,7 @@ export function createGymService(repository, clock = Date.now) {
           : workoutView(row, page.sets));
       }
       const last = chosen.at(-1)?.row;
-      return { ...result, next_cursor: last ? encodeCursor({ xid: last.cursor_xid, seq: last.cursor_seq }) : encodeCursor(after),
+      return { ...result, next_cursor: encodeCursor(last ? { epoch, xid: last.cursor_xid, seq: last.cursor_seq } : { ...after, epoch }),
         has_more: items.length > max, server_time: new Date(now).toISOString() };
     },
 

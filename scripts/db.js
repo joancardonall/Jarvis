@@ -17,7 +17,7 @@ await runSafely(async () => {
     if (command === 'migrate') {
       await migrate(client);
       await grantRuntime(client);
-      console.log('Migrations 001-006 and runtime table grants verified.');
+      console.log('Migrations 001-007 and runtime table grants verified.');
     } else if (command === 'backup') {
       const snapshot = await snapshotData(client);
       await mkdir('backups', { recursive: true, mode: 0o700 });
