@@ -39,6 +39,19 @@ User: "Mira el correu del professor i guarda què val l'examen."
    source_date: "2030-03-01" }`
 3. Next time, answer from the note; open the email again only if the user asks.
 
+## Plan today's training (coach)
+
+User: "Què entreno avui?"
+1. `jarvis.garmin_get_day` (no date: today) → for example HRV `last_night_avg_ms: 48` with
+   `baseline_low_ms: 52`, sleep `duration_seconds: 20400` (5 h 40 min).
+2. `jarvis.garmin_get_trend` for the last 14 days and `jarvis.garmin_list_activities` → yesterday
+   was a hard session (`training_load: 180`).
+3. The calendar connector for today's free time; `jarvis.list_tasks` with `due_before` in 3 days →
+   a deliverable on Thursday.
+4. Answer with the reasons: "HRV below your baseline (48 vs 52), short sleep and a deliverable on
+   Thursday: today 40 min easy in zone 2, no intervals." Save nothing unless the user asks; if a
+   block is null, say Garmin has no data for it.
+
 ## What not to do
 
 - Do not update `current_state` or save `update` notes unless the user says "tanca la sessió".
