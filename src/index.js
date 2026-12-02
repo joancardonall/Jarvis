@@ -59,6 +59,9 @@ export function createApp(repositoryFactory = env => neonRepository(env.DATABASE
       const url = new URL(request.url);
       try {
         if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' });
+        // The gym app's files are static assets served before the Worker runs (wrangler.jsonc). A path under
+        // /gym/ that reaches the Worker is therefore not a file of the app: plain 404, no auth challenge.
+        if (url.pathname === '/gym' || url.pathname.startsWith('/gym/')) throw new AppError(404, 'route_not_found');
         const origin = request.headers.get('Origin');
         // Browser requests are refused, except from this server's own pages: the consent form, and
         // the gym app (served from /gym/ by this same Worker), which needs its API plus the token and
