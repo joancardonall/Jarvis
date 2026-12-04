@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, memoryRepository, ownerA, ownerB } from './helpers.js';
+import { setup, memoryRepository, ownerA, ownerB, token } from './helpers.js';
 import { createServices } from '../src/services.js';
 
 // Documents (D035, docs/DOCUMENTS.md) with in-memory storage: these tests prove Jarvis' rules.
@@ -23,7 +23,10 @@ test('create, list and read: validation of every field', async () => {
   const course = await courses.create(ownerA, { name: 'Synthetic course' });
   const valid = { title: 'Qui soc', content: 'Synthetic profile', kind: 'profile' };
   for (const input of [{}, { ...valid, title: '' }, { ...valid, title: '   ' }, { ...valid, title: 'Two\nlines' },
-    { ...valid, title: 'Carriage\rreturn' }, { ...valid, title: 'x'.repeat(201) }, { ...valid, content: undefined },
+    { ...valid, title: 'Carriage\rreturn' }, { ...valid, title: 'Tab\there' }, { ...valid, title: 'Del\u007f' },
+    { ...valid, title: 'C1\u0085next line' }, { ...valid, title: 'Line\u2028separator' }, { ...valid, title: 'Para\u2029graph' },
+    { ...valid, title: 'Bidi \u202Eevil' }, { ...valid, title: 'Isolate \u2066x\u2069' }, { ...valid, title: '😀'.repeat(201) },
+    { ...valid, title: 'x'.repeat(201) }, { ...valid, content: undefined },
     { ...valid, content: 'x'.repeat(100001) }, { ...valid, content: '😀'.repeat(100001) }, { ...valid, content: 'NUL\u0000' },
     { ...valid, content: 'Lone \ud800' }, { ...valid, kind: 'diary' }, { ...valid, kind: undefined },
     { ...valid, tags: ['CV'] }, { ...valid, tags: ['with space'] }, { ...valid, tags: [''] }, { ...valid, tags: ['x'.repeat(41)] },
@@ -33,7 +36,9 @@ test('create, list and read: validation of every field', async () => {
     { ...valid, owner_id: ownerB }, { ...valid, version: 3 }, { ...valid, status: 'archived' }, { ...valid, idempotency_key: '' }]) {
     await rejects(documents.create(ownerA, input), 'invalid_document', JSON.stringify(input).slice(0, 80));
   }
-  // Limits are characters (code points): 100,000 emoji are accepted, like PostgreSQL's char_length.
+  // Limits are characters (code points): 200 emoji make a valid title (400 UTF-16 units in JavaScript)
+  // and 100,000 emoji are accepted as text, like PostgreSQL's char_length.
+  assert.equal((await documents.create(ownerA, { ...valid, title: '😀'.repeat(200) })).title, '😀'.repeat(200));
   const emoji = await documents.create(ownerA, { ...valid, content: '😀'.repeat(100000), tags: Array.from({ length: 10 }, (_, i) => `t-${i}`) });
   assert.equal(emoji.chars, 100000);
   const empty = await documents.create(ownerA, { title: 'Empty note', content: '', kind: 'note' });
@@ -272,8 +277,19 @@ test('MCP and HTTP: same results, 100,000 characters fit, larger bodies get 413,
     assert.equal((await api.request(`/api/v1/documents/${httpDoc.id}`, { method: 'DELETE' })).status, 404);
     assert.equal((await api.request('/api/v1/documents/search')).status, 422);
 
-    // Over 512 KiB: refused with 413 on the documents routes and on /mcp, before parsing.
-    const oversized = 'x'.repeat(512 * 1024);
+    // A client that escapes every non-ASCII character as \uXXXX (6 bytes each) still fits a valid
+    // 100,000-character document in the 1 MiB limit.
+    const escaped = 'é'.repeat(100000);
+    const raw = JSON.stringify({ title: 'Synthetic escaped', content: escaped, kind: 'note' })
+      .replace(/[\u0080-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    assert.ok(raw.length > 512 * 1024 && raw.length < 1024 * 1024 && /^[\x00-\x7f]*$/.test(raw), `${raw.length}`);
+    const sent = await api.app.fetch(new Request('http://localhost/api/v1/documents', { method: 'POST', body: raw,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }), api.env);
+    assert.equal(sent.status, 201);
+    assert.equal((await sent.json()).chars, 100000);
+
+    // Over 1 MiB: refused with 413 on the documents routes and on /mcp, before parsing.
+    const oversized = 'x'.repeat(1024 * 1024);
     const tooBig = await api.request('/api/v1/documents', { body: { title: 'x', content: oversized, kind: 'note' } });
     assert.deepEqual([tooBig.status, await tooBig.json()], [413, { error: 'request_too_large' }]);
     assert.equal((await api.request(`/api/v1/documents/${httpDoc.id}`, { method: 'PATCH', body: { append: oversized } })).status, 413);
@@ -285,6 +301,99 @@ test('MCP and HTTP: same results, 100,000 characters fit, larger bodies get 413,
     assert.equal((await api.request('/api/v1/notes', { body: { kind: 'note', content: padding } })).status, 413);
     assert.equal((await api.request('/api/v1/projects', { body: { name: 'x', description: padding } })).status, 413);
     assert.equal((await api.request('/oauth/register', { body: { redirect_uris: [], padding } })).status, 413);
-    assert.equal(repository.documents.length, 2);
+    // Without a valid token an oversized body is answered 401, not 413: authentication comes first
+    // and the body is never read.
+    for (const path of ['/mcp', '/api/v1/documents']) {
+      for (const headers of [{}, { Authorization: 'Bearer jvs_wrong' }]) {
+        const anonymous = await api.app.fetch(new Request(`http://localhost${path}`, { method: 'POST',
+          body: JSON.stringify({ padding: oversized }), headers: { 'Content-Type': 'application/json', ...headers } }), api.env);
+        assert.equal(anonymous.status, 401, `${path} ${JSON.stringify(headers)}`);
+      }
+    }
+    assert.equal(repository.documents.length, 3);
   } finally { await client.close(); }
+});
+
+test('growth limits: documents per owner and stored versions per document; metadata still changes', async () => {
+  const repository = memoryRepository();
+  const { documents } = services(repository);
+  const { DOCUMENT_OWNER_LIMIT, DOCUMENT_VERSION_LIMIT } = await import('../src/documents.js');
+  assert.deepEqual([DOCUMENT_OWNER_LIMIT, DOCUMENT_VERSION_LIMIT], [1000, 500]);
+  const keyed = await documents.create(ownerA, { title: 'Keyed', content: 'x', kind: 'note', idempotency_key: 'keyed-1' });
+  const archived = await documents.create(ownerA, { title: 'Archived', content: 'x', kind: 'note' });
+  await documents.update(ownerA, { document_id: archived.id, status: 'archived' });
+  for (let index = 2; index < DOCUMENT_OWNER_LIMIT; index += 1) {
+    await documents.create(ownerA, { title: `Synthetic ${index}`, content: '', kind: 'note' });
+  }
+  // Archived documents count too; the limit is per owner; a replay still returns the first row.
+  await rejects(documents.create(ownerA, { title: 'One too many', content: '', kind: 'note' }), 'document_limit_reached');
+  assert.equal(repository.documents.filter(row => row.owner_id === ownerA).length, DOCUMENT_OWNER_LIMIT);
+  assert.equal((await documents.create(ownerA, { title: 'Keyed', content: 'x', kind: 'note', idempotency_key: 'keyed-1' })).id, keyed.id);
+  assert.ok(await documents.create(ownerB, { title: 'Other owner', content: '', kind: 'note' }));
+  // A missing project is still reported as such at the limit.
+  await rejects(documents.create(ownerA, { title: 'x', content: '', kind: 'note', project_id: crypto.randomUUID() }), 'project_not_found');
+
+  // Versions: a change of text or title is refused once 500 versions are stored; tags, status,
+  // kind and links still change, and the refused change leaves the text as it was.
+  const doc = await documents.create(ownerB, { title: 'Growing', content: '', kind: 'note' });
+  for (let index = 0; index < DOCUMENT_VERSION_LIMIT; index += 1) await documents.update(ownerB, { document_id: doc.id, append: `p${index}` });
+  assert.equal((await documents.versions(ownerB, { document_id: doc.id, limit: 1 })).current_version, DOCUMENT_VERSION_LIMIT + 1);
+  for (const change of [{ append: 'more' }, { title: 'New title' }, { content: 'new', expected_version: DOCUMENT_VERSION_LIMIT + 1 },
+    { restore_version: 1 }]) {
+    await rejects(documents.update(ownerB, { document_id: doc.id, ...change }), 'document_version_limit', JSON.stringify(change));
+  }
+  const tagged = await documents.update(ownerB, { document_id: doc.id, tags: ['full'], status: 'archived' });
+  assert.deepEqual([tagged.version, tagged.tags, tagged.status], [DOCUMENT_VERSION_LIMIT + 1, ['full'], 'archived']);
+  // Sending the same title is no change of text, so it is not refused either.
+  assert.equal((await documents.update(ownerB, { document_id: doc.id, title: 'Growing' })).version, DOCUMENT_VERSION_LIMIT + 1);
+  // A conflict is still reported as a conflict.
+  await rejects(documents.update(ownerB, { document_id: doc.id, content: 'x', expected_version: 1 }), 'document_version_conflict');
+});
+
+test('restore of a version created while waiting is retried once; an old version never reads the current text', async () => {
+  const repository = memoryRepository();
+  const { documents } = services(repository);
+  const doc = await documents.create(ownerA, { title: 'Raced', content: 'First', kind: 'note' });
+  await documents.update(ownerA, { document_id: doc.id, append: 'Second' });
+  // The first statement does not see version 1 (as when PostgreSQL's snapshot predates it).
+  const calls = [];
+  const original = repository.updateDocument;
+  repository.updateDocument = async (...args) => {
+    calls.push(args[2]);
+    return calls.length === 1 ? undefined : original(...args);
+  };
+  const restored = await documents.update(ownerA, { document_id: doc.id, restore_version: 1 });
+  assert.deepEqual([calls.length, restored.version], [2, 3]);
+  assert.equal((await documents.get(ownerA, { document_id: doc.id })).content, 'First');
+  // Only once: a statement that keeps changing nothing ends in 422, never in a loop.
+  calls.length = 0;
+  repository.updateDocument = async (...args) => { calls.push(args[2]); return undefined; };
+  await rejects(documents.update(ownerA, { document_id: doc.id, restore_version: 1 }), 'invalid_document_update');
+  assert.equal(calls.length, 2);
+  // Other refusals are never retried.
+  calls.length = 0;
+  await rejects(documents.update(ownerA, { document_id: doc.id, append: 'x' }), 'invalid_document_update');
+  assert.equal(calls.length, 1);
+  repository.updateDocument = original;
+
+  // Reading an old version asks the current row for metadata only (no slice of the current text).
+  const reads = [];
+  const getDocument = repository.getDocument;
+  repository.getDocument = async (owner, id, slice) => { reads.push(slice.max_chars); return getDocument(owner, id, slice); };
+  const old = await documents.get(ownerA, { document_id: doc.id, version: 1 });
+  assert.deepEqual([old.content, old.current_version, reads], ['First', 3, [0]]);
+  reads.length = 0;
+  const same = await documents.get(ownerA, { document_id: doc.id, version: 3, max_chars: 2 });
+  assert.deepEqual([same.content, same.version, same.next_offset], ['Fi', 3, 2]);
+  reads.length = 0;
+  await documents.get(ownerA, { document_id: doc.id });
+  assert.deepEqual(reads, [30000]);
+});
+
+test('the idempotency fingerprint ignores the order of the tags', async () => {
+  const { documents } = services();
+  const input = { title: 'Tagged', content: 'x', kind: 'note', idempotency_key: 'tags-1' };
+  const first = await documents.create(ownerA, { ...input, tags: ['b-tag', 'a-tag'] });
+  assert.equal((await documents.create(ownerA, { ...input, tags: ['a-tag', 'b-tag'] })).id, first.id);
+  await rejects(documents.create(ownerA, { ...input, tags: ['a-tag'] }), 'idempotency_conflict');
 });

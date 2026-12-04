@@ -209,8 +209,8 @@ test('HTTP: sync and changes routes, body limits only raised for sync', async ()
   const padding = 'x'.repeat(20 * 1024);
   assert.equal((await api.request('/api/v1/projects', { body: { name: 'Synthetic', description: padding } })).status, 413);
   assert.equal((await api.request('/api/v1/tasks', { body: { title: padding } })).status, 413);
-  // /mcp accepts up to 512 KiB (a whole document, D035) and refuses more; tests/documents.test.js covers it.
-  assert.equal((await api.request('/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'ping', padding: 'x'.repeat(512 * 1024) } })).status, 413);
+  // /mcp accepts up to 1 MiB (a whole document, D035) and refuses more; tests/documents.test.js covers it.
+  assert.equal((await api.request('/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'ping', padding: 'x'.repeat(1024 * 1024) } })).status, 413);
   assert.equal((await api.request('/oauth/register', { body: { redirect_uris: [], padding } })).status, 413);
   // Over 256 KiB, sync refuses too, before parsing.
   const huge = await api.request('/api/v1/gym/sync', { body: { exercises: [], padding: 'x'.repeat(256 * 1024) } });

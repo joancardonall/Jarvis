@@ -140,9 +140,12 @@ export async function exerciseDocumentStorage(storage, createProject, owner, str
   assert.deepEqual(ids(await search('synthetic', { kind: 'profile' })), [profile.id]);
   assert.deepEqual(ids(await search('synthetic', { project_id: project.id })), [sheet.id]);
   assert.deepEqual(ids(await search('bicicleta', {}, stranger)), [theirs.id]);
-  // The user's text is never query syntax: operators, quotes and punctuation are plain text.
-  for (const hostile of ["bicicleta & !x | y:* 'z'", 'bicicleta OR "quoted" -minus', "bicicleta'); DROP TABLE documents; --", '((bicicleta'])
-    assert.ok(Array.isArray(await search(hostile)), hostile);
+  // The user's text is never query syntax: operators, quotes and punctuation are plain text, so
+  // only its words count (all of them).
+  for (const [hostile, expected] of [["bicicleta & !synthetic | profile:*", [profile.id]], ['((bicicleta', [profile.id]],
+    ['"synthetic" -profile', [profile.id]], ["bicicleta'); DROP TABLE documents; --", []], ['bicicleta OR soc', []]]) {
+    assert.deepEqual(ids(await search(hostile)), expected, hostile);
+  }
   await update(profile.id, { status: 'archived' }, null, at(16));
   assert.deepEqual(await search('bicicleta'), []);
   await update(profile.id, { status: 'active' }, null, at(16));
@@ -153,10 +156,22 @@ export async function exerciseDocumentStorage(storage, createProject, owner, str
   assert.ok(Array.from(found.snippet).length <= 300 && found.snippet.length > 0);
   assert.equal('content' in found, false);
 
+  // Words inside paths, URLs, emails, dates and numbers with hyphens are found one by one, as are
+  // the words joined by an apostrophe or a middle dot; the 'simple' search keeps accents (música is
+  // not musica) and ignores case.
+  const punct = await storage.createDocument(document({ title: 'Dades de prova', content: 'Fitxer src/documents.js, web ' +
+    'https://jarvis.example.com/docs?x=1, correu prova.sintetica@example.com, data 2026-12-04, codi 93-555-01, ' +
+    "l'entrenament al col·legi. MÚSICA i Cafè." }), at(17, 13));
+  for (const query of ['documents', 'src/documents.js', 'jarvis', 'jarvis.example.com', 'sintetica', 'prova.sintetica@example.com',
+    '12', '2026-12-04', '555', 'entrenament', "l'entrenament", 'col·legi', 'música', 'MÚSICA', 'Música', 'cafè', 'CAFÈ']) {
+    assert.deepEqual(ids(await search(query)), [punct.id], query);
+  }
+  for (const query of ['musica', 'cafe', 'documentsjs', '20261204']) assert.deepEqual(await search(query), [], query);
+
   // Export: metadata of every document of the owner (archived included), oldest first, no text.
   await update(syllabus.id, { status: 'archived' }, null, at(18));
   const exported = await storage.exportDocuments(owner, 100);
-  assert.deepEqual(exported.map(row => row.id), [profile.id, sheet.id, syllabus.id, big.id, long.id]);
+  assert.deepEqual(exported.map(row => row.id), [profile.id, sheet.id, syllabus.id, big.id, long.id, punct.id]);
   assert.equal(exported.some(row => 'content' in row), false);
   assert.deepEqual((await storage.exportDocuments(stranger, 100)).map(row => row.id), [theirs.id]);
   return { profile, sheet, syllabus, project, course };
