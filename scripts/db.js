@@ -17,14 +17,14 @@ await runSafely(async () => {
     if (command === 'migrate') {
       await migrate(client);
       await grantRuntime(client);
-      console.log('Migrations 001-007 and runtime table grants verified.');
+      console.log('Migrations 001-008 and runtime table grants verified.');
     } else if (command === 'backup') {
       const snapshot = await snapshotData(client);
       await mkdir('backups', { recursive: true, mode: 0o700 });
       // A new dated file each time: earlier backups are never overwritten.
       const file = `backups/jarvis-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
       await writePrivate(file, JSON.stringify(snapshot));
-      console.log(`Logical snapshot of projects, courses, tasks, notes and gym data saved privately to ${file}.`);
+      console.log(`Logical snapshot of projects, courses, tasks, notes, gym data and documents saved privately to ${file}.`);
     } else if (command === 'restore') {
       // Restores the most recent backup file (names sort by date).
       const latest = (await readdir('backups')).filter(name => /^jarvis-[0-9TZ-]+\.json$/.test(name)).sort().at(-1);
@@ -45,7 +45,8 @@ await runSafely(async () => {
       console.log(outcome.confirmed ? `Permanently erased (discarded more than ${days} days ago):`
         : `PREVIEW, nothing erased. Would erase (discarded more than ${days} days ago):`);
       for (const [table, rows] of Object.entries(outcome.erased)) console.log(`  ${table}: ${rows}`);
-      console.log(`Kept because they also belong to something live (only unlinked): tasks ${outcome.unlinked.tasks}, notes ${outcome.unlinked.notes}`);
+      console.log(`Kept because they also belong to something live (only unlinked): tasks ${outcome.unlinked.tasks}, notes ${outcome.unlinked.notes}, ` +
+        `documents ${outcome.unlinked.documents}`);
       console.log(`Kept because something kept still uses them (archived but in use): gym_exercises ${outcome.kept.gym_exercises}, ` +
         `gym_templates ${outcome.kept.gym_templates}`);
       if (!outcome.confirmed) console.log('Repeat with --confirm to erase. Backup files are not touched.');
@@ -68,6 +69,7 @@ await runSafely(async () => {
         await runtime.query('SELECT id FROM public.projects LIMIT 1');
         await runtime.query('SELECT id FROM public.oauth_grants LIMIT 1');
         await runtime.query('SELECT id FROM public.gym_workouts LIMIT 1');
+        await runtime.query('SELECT id FROM public.documents LIMIT 1');
         console.log('Runtime connection and minimum permissions verified.');
       } finally { await runtime.end(); }
     }

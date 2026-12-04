@@ -17,6 +17,7 @@ import { readFile } from 'node:fs/promises';
 import { createGymService } from '../src/gym.js';
 import { exercise, template, set, workout, at, gymNow } from './gym-storage.js';
 import { importHevy, parseHevy, planImport, syncBatches } from '../scripts/hevy-import.js';
+import { exerciseDocumentStorage } from './document-storage.js';
 
 const ownerC = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
@@ -38,7 +39,7 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     await migrate(migrator);
     await migrate(migrator); // checksum ledger makes a repeated invocation safe
     assert.deepEqual((await migrator.query('SELECT version FROM jarvis_migrations ORDER BY version')).rows.map(row => row.version),
-      ['001', '002', '003', '004', '005', '006', '007']);
+      ['001', '002', '003', '004', '005', '006', '007', '008']);
     await grantRuntime(migrator);
     // A database migrated before 006 had UPDATE on the whole oauth_grants table: granting again
     // narrows it to the token columns (checked by the negative permissions below).
@@ -48,7 +49,7 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     // Exactly the query `npm run db:verify` runs as the runtime role: every check must be true.
     const privileges = (await runtime.query(RUNTIME_PRIVILEGE_CHECK)).rows[0];
     assert.deepEqual(Object.entries(privileges).filter(([, value]) => value !== true), []);
-    assert.ok(Object.keys(privileges).length >= 45);
+    assert.ok(Object.keys(privileges).length >= 59);
 
     // Everything the Worker does must work with the runtime role's privileges, and nothing more.
     const run = async (text, values) => (await runtime.query(text, values)).rows;
@@ -59,6 +60,8 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       name, description, idempotency_key: null, request_hash: 'a'.repeat(64) });
     await exerciseDomainStorage(repository, createProject, ownerA, ownerB);
     await exerciseGrantStorage(repository, ownerA);
+    // Documents (D035): the whole scenario, versions included, with exactly the runtime privileges.
+    const { sheet } = await exerciseDocumentStorage(repository, (owner, name) => createProject(owner, name, ''), ownerA, ownerB);
     // The gym sync, with its explicit transactions, works with exactly the runtime privileges.
     const gymStorage = gymOperations(run, pgTransaction(async () => ({ client: runtime, release() {} })));
     await exerciseGymStorage(gymStorage, ownerA, ownerB);
@@ -117,7 +120,13 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       // OAuth (narrowed in 006): who owns a connection and what it may reach are fixed at creation.
       "UPDATE oauth_grants SET audience='full'", `UPDATE oauth_grants SET owner_id='${ownerB}'`,
       'UPDATE oauth_grants SET redirect_uri=redirect_uri', 'UPDATE oauth_grants SET client_hash=client_hash',
-      'UPDATE oauth_grants SET code_hash=code_hash', 'UPDATE oauth_grants SET id=id']) {
+      'UPDATE oauth_grants SET code_hash=code_hash', 'UPDATE oauth_grants SET id=id',
+      // Documents (008): never delete, never change owner, id or fingerprint; a saved version never changes.
+      'DELETE FROM documents', 'DELETE FROM document_versions', 'TRUNCATE documents', 'TRUNCATE document_versions',
+      `UPDATE documents SET owner_id='${ownerB}'`, 'UPDATE documents SET id=id', 'UPDATE documents SET request_hash=request_hash',
+      'UPDATE documents SET created_at=now()', "UPDATE document_versions SET content='x'", 'UPDATE document_versions SET version=version',
+      `UPDATE document_versions SET owner_id='${ownerB}'`, 'UPDATE document_versions SET created_at=now()',
+      'ALTER TABLE documents ADD COLUMN x int', 'DROP TABLE document_versions']) {
       await assert.rejects(runtime.query(query), { code: '42501' }, query);
     }
     const roles = await migrator.query("SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname='jarvis_runtime'");
@@ -125,7 +134,12 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
 
     // Backup covers projects, tasks and notes of every owner; operational tables are left out.
     const snapshot = await snapshotData(migrator);
-    assert.equal(snapshot.payload.format, 5);
+    assert.equal(snapshot.payload.format, 6);
+    // Documents travel with their full text and every replaced version.
+    assert.ok(snapshot.payload.documents.some(item => item.id === sheet.id && item.content === 'Synthetic reference sheet'
+      && item.version === 5 && item.tags.includes('urgent')));
+    assert.ok(snapshot.payload.documents.some(item => item.content.length === 100000 && item.status === 'active'));
+    assert.deepEqual(snapshot.payload.document_versions.filter(item => item.document_id === sheet.id).map(item => item.version), [1, 2, 3, 4]);
     // Gym data travels too, numeric values as exact text, without the receive marker.
     assert.ok(snapshot.payload.gym_exercises.length >= 10 && snapshot.payload.gym_templates.length >= 1);
     assert.ok(snapshot.payload.gym_workouts.some(item => item.status === 'discarded' && item.external_id === null));
@@ -251,6 +265,12 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     const sharedTask = await services.tasks.create(ownerA, { title: 'In doomed project and live course', project_id: doomed.id, course_id: liveCourse.id });
     const sharedNote = await services.notes.create(ownerA, { kind: 'fact', content: 'In live project and doomed course', project_id: live.id, course_id: oldCourse.id });
     const bothDoomed = await services.tasks.create(ownerA, { title: 'In doomed project and doomed course', project_id: doomed.id, course_id: oldCourse.id });
+    // Documents: an archived one goes with its versions; a live one inside the doomed project only loses the link.
+    const keptDocument = await services.documents.create(ownerA, { title: 'In doomed project', content: 'Kept text', kind: 'reference',
+      project_id: doomed.id });
+    const archivedDocument = await services.documents.create(ownerA, { title: 'Archived document', content: 'First', kind: 'note' });
+    await services.documents.update(ownerA, { document_id: archivedDocument.id, append: 'Second' });
+    await services.documents.update(ownerA, { document_id: archivedDocument.id, status: 'archived' });
     await migrator.query("UPDATE projects SET status = 'archived' WHERE id = $1", [doomed.id]);
     await migrator.query("UPDATE courses SET status = 'archived' WHERE id = $1", [oldCourse.id]);
     const future = new Date(Date.UTC(2032, 0, 1));
@@ -285,7 +305,14 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     // Confirmed: discarded data and what it contained are gone; everything live remains.
     const purged = await purgeDiscarded(migrator, { days: 30, confirm: true, now: future });
     assert.deepEqual(purged.erased, preview.erased);
-    assert.deepEqual([preview.unlinked, purged.unlinked], [{ tasks: 1, notes: 1 }, { tasks: 1, notes: 1 }]);
+    assert.deepEqual([preview.unlinked, purged.unlinked], [{ tasks: 1, notes: 1, documents: 1 }, { tasks: 1, notes: 1, documents: 1 }]);
+    assert.ok(preview.erased.documents >= 2 && preview.erased.document_versions >= 2);
+    assert.equal(await exists('documents', archivedDocument.id), false);
+    assert.equal((await migrator.query('SELECT count(*) FROM document_versions WHERE document_id = $1', [archivedDocument.id])).rows[0].count, '0');
+    assert.deepEqual((await migrator.query('SELECT project_id, content FROM documents WHERE id = $1', [keptDocument.id])).rows,
+      [{ project_id: null, content: 'Kept text' }]);
+    assert.equal(await exists('documents', sheet.id), true);
+    assert.equal((await migrator.query('SELECT count(*) FROM document_versions WHERE document_id = $1', [sheet.id])).rows[0].count, '4');
     assert.equal(await exists('tasks', bothDoomed.id), false);
     assert.deepEqual((await migrator.query('SELECT project_id, course_id FROM tasks WHERE id = $1', [sharedTask.id])).rows,
       [{ project_id: null, course_id: liveCourse.id }]);
@@ -316,7 +343,7 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     assert.equal((await migrator.query('SELECT count(*) FROM summary_runs')).rows[0].count, '0');
     const repeat = await purgeDiscarded(migrator, { days: 30, confirm: true, now: future });
     assert.ok(Object.values(repeat.erased).every(rows => rows === 0));
-    assert.deepEqual(repeat.unlinked, { tasks: 0, notes: 0 });
+    assert.deepEqual(repeat.unlinked, { tasks: 0, notes: 0, documents: 0 });
     assert.deepEqual(repeat.kept, purged.kept);
     // A gym token cannot shorten the grace period of D027: items discarded or archived "today" (the
     // server clock) with an updated_at months in the past (the phone's clock, 1 ms after the stored

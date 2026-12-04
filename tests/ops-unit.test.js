@@ -38,7 +38,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   const note = { id, owner_id: id, project_id: null, kind: 'decision', content: 'Synthetic', source: '', status: 'active',
     created_at: instant, updated_at: instant, idempotency_key: null, request_hash: 'a'.repeat(64) };
   const migrations = await migrationHashes();
-  assert.deepEqual(Object.keys(migrations), ['001', '002', '003', '004', '005', '006', '007']);
+  assert.deepEqual(Object.keys(migrations), ['001', '002', '003', '004', '005', '006', '007', '008']);
   const course = { id, owner_id: id, name: 'Synthetic', code: '', term: '', notes: '', status: 'active',
     created_at: instant, updated_at: instant, idempotency_key: null, request_hash: 'a'.repeat(64) };
   // Gym rows (format 5): numeric values as text, so 2.26796 kg survives exactly.
@@ -51,7 +51,13 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   const gymSet = { id, owner_id: id, workout_id: id, exercise_id: id, exercise_order: 0, set_number: 1, kind: 'drop',
     weight_kg: '2.26796', reps: 10, seconds: null, rpe: '7.5', notes: null, completed_at: null, status: 'discarded', received_at: instant };
   const gym = { gym_exercises: [gymExercise], gym_templates: [gymTemplate], gym_workouts: [gymWorkout], gym_sets: [gymSet] };
-  const payload = { format: 5, migrations, projects: [{ ...project, current_state: 'Synthetic state', current_state_updated_at: instant }],
+  // Documents (format 6, D035): the text and every replaced version travel; characters are code points.
+  const document = { id, owner_id: id, project_id: id, course_id: null, kind: 'reference', title: 'Synthetic sheet',
+    content: '😀'.repeat(100000), tags: ['plan', 'cv-2030'], status: 'archived', version: 2, created_at: instant, updated_at: instant,
+    content_updated_at: instant, idempotency_key: 'doc-1', request_hash: 'a'.repeat(64) };
+  const documentVersion = { document_id: id, owner_id: id, version: 1, title: 'Synthetic sheet', content: 'Old text', created_at: instant };
+  const docs = { documents: [document], document_versions: [documentVersion] };
+  const payload = { format: 6, migrations, ...docs, projects: [{ ...project, current_state: 'Synthetic state', current_state_updated_at: instant }],
     courses: [course], course_groups: [], tasks: [{ ...task, course_id: id }],
     notes: [{ ...note, course_id: null, kind: 'update', source_type: 'gmail', source_ref: 'msg-1', source_date: '2030-01-01' }], ...gym };
   const snapshot = packSnapshot(payload);
@@ -64,6 +70,21 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   assert.throws(() => packSnapshot({ ...payload, gym_exercises: [{ ...gymExercise, muscle_group: 'neck' }] }));
   assert.throws(() => packSnapshot({ ...payload, gym_templates: [{ ...gymTemplate, exercises: [{ exercise_id: id, sets: 0, rest_seconds: null }] }] }));
   assert.throws(() => packSnapshot({ ...payload, gym_workouts: [{ ...gymWorkout, source: 'strong' }] }));
+  for (const broken of [{ kind: 'diary' }, { title: '' }, { title: 'x'.repeat(201) }, { content: 'x'.repeat(100001) }, { tags: ['UPPER'] },
+    { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) }, { version: 0 }, { status: 'deleted' }, { content_updated_at: undefined },
+    { extra: true }]) {
+    assert.throws(() => packSnapshot({ ...payload, documents: [{ ...document, ...broken }] }), JSON.stringify(broken).slice(0, 60));
+  }
+  assert.throws(() => packSnapshot({ ...payload, document_versions: [{ ...documentVersion, version: 0 }] }));
+  assert.throws(() => packSnapshot({ ...payload, document_versions: [{ ...documentVersion, id }] }));
+
+  // A format 5 backup (before documents, migrations 001-007) is still restorable: no documents.
+  const { '008': _documentsMigration, ...format5Migrations } = migrations;
+  const { documents: _d, document_versions: _v, ...format5Rest } = payload;
+  const format5Payload = { ...format5Rest, format: 5, migrations: format5Migrations };
+  const { createHash: sha5 } = await import('node:crypto');
+  const format5 = await validateSnapshot({ payload: format5Payload, sha256: sha5('sha256').update(JSON.stringify(format5Payload)).digest('hex') });
+  assert.deepEqual([format5.documents, format5.document_versions, format5.gym_sets.length], [[], [], 1]);
 
   // A format 4 backup (before gym, migrations 001-006 or 001-005) is still restorable: no gym rows.
   const { createHash: sha4 } = await import('node:crypto');
@@ -84,7 +105,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   assert.throws(() => packSnapshot({ ...payload, projects: [{ ...payload.projects[0], current_state: 'x'.repeat(2001) }] }));
 
   // A format 3 backup (before working memory, migrations 001-004) is still restorable with defaults.
-  const { '005': _workingMemory, '006': _gym, '007': _epoch, ...format3Migrations } = migrations;
+  const { '005': _workingMemory, '006': _gym, '007': _epoch, '008': _documents3, ...format3Migrations } = migrations;
   const format3Payload = { format: 3, migrations: format3Migrations, projects: [project], courses: [course], course_groups: [],
     tasks: [{ ...task, course_id: id }], notes: [{ ...note, course_id: null }] };
   const { createHash: sha } = await import('node:crypto');
@@ -95,7 +116,7 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   // A backup written before courses existed (format 2, migrations 001-003) is still restorable:
   // what was added later takes its default. This is exactly the shape of the file saved on 2026-11-25.
   const { createHash } = await import('node:crypto');
-  const { '004': _newer, '005': _newest, '006': _gymMigration, '007': _epochMigration, ...olderMigrations } = migrations;
+  const { '004': _newer, '005': _newest, '006': _gymMigration, '007': _epochMigration, '008': _documents2, ...olderMigrations } = migrations;
   const olderPayload = { format: 2, migrations: olderMigrations, projects: [project], tasks: [task], notes: [note] };
   const older = { payload: olderPayload, sha256: createHash('sha256').update(JSON.stringify(olderPayload)).digest('hex') };
   const upgraded = await validateSnapshot(older);
@@ -104,7 +125,8 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   assert.equal(upgraded.notes[0].course_id, null);
   const { snapshotRows } = await import('../scripts/database-ops.js');
   assert.deepEqual(Object.keys(snapshotRows(olderPayload)), ['projects', 'courses', 'course_groups', 'tasks', 'notes',
-    'gym_exercises', 'gym_templates', 'gym_workouts', 'gym_sets']);
+    'documents', 'document_versions', 'gym_exercises', 'gym_templates', 'gym_workouts', 'gym_sets']);
+  assert.deepEqual([upgraded.documents, upgraded.document_versions], [[], []]);
   assert.throws(() => packSnapshot({ ...payload, projects: [{ ...project, status: 'deleted' }] }));
   assert.throws(() => packSnapshot({ ...payload, projects: [{ ...project, extra: true }] }));
   assert.throws(() => packSnapshot({ ...payload, tasks: [{ ...task, due_date: '2030-1-1' }] }));
@@ -210,9 +232,10 @@ test('OAuth secrets template is private, has a strong signing key and is never o
 test('later migrations are tracked by checksum and keep the projects snapshot format stable', async () => {
   const { laterMigrations } = await import('../scripts/database-ops.js');
   const migrations = await laterMigrations();
-  assert.deepEqual(migrations.map(migration => migration.version), ['002', '003', '004', '005', '006', '007']);
-  assert.match(migrations.at(-2).sql, /CREATE TABLE gym_sets/);
-  assert.match(migrations.at(-1).sql, /CREATE TABLE gym_sync_epoch/);
+  assert.deepEqual(migrations.map(migration => migration.version), ['002', '003', '004', '005', '006', '007', '008']);
+  assert.match(migrations.at(-3).sql, /CREATE TABLE gym_sets/);
+  assert.match(migrations.at(-2).sql, /CREATE TABLE gym_sync_epoch/);
+  assert.match(migrations.at(-1).sql, /CREATE TABLE documents[\s\S]*CREATE TABLE document_versions/);
   assert.match(migrations[0].sql, /CREATE TABLE oauth_grants/);
   assert.match(migrations[0].hash, /^[a-f0-9]{64}$/);
 });
