@@ -2,6 +2,8 @@
 // Every statement filters by owner_id, takes the current time as a parameter (testable) and is a
 // single statement, so it is atomic without interactive transactions (the Neon HTTP driver has none).
 
+import { DOCUMENT_MAX_CHARS, DOCUMENT_OWNER_LIMIT, DOCUMENT_VERSION_LIMIT } from './documents.js';
+
 export const LIST_PROJECTS = `
   SELECT * FROM projects
   WHERE owner_id = $1
@@ -176,7 +178,11 @@ const documentMeta = (alias = '') => ['id', 'owner_id', 'project_id', 'course_id
   `, char_length(${alias}content) AS chars`;
 
 // Like CREATE_NOTE: the project or course must belong to the same owner (a document has at most
-// one), and a replay of an idempotency key changes nothing.
+// one), and a replay of an idempotency key changes nothing. A new document is refused when the
+// owner already has DOCUMENT_OWNER_LIMIT documents of any status (archived ones count until the
+// developer's purge erases them). Two creates at the very same instant each count the rows they can
+// see, so they could leave one or two documents above the limit: it protects the storage, it is not
+// an exact quota (PostgreSQL has no row to lock for "all the documents of an owner").
 export const CREATE_DOCUMENT = `
   WITH replayed AS (
     SELECT 1 FROM documents WHERE owner_id = $2::uuid AND idempotency_key = $9::text),
@@ -191,7 +197,8 @@ export const CREATE_DOCUMENT = `
          $9::text, $10::text, $11::timestamptz, $11::timestamptz, $11::timestamptz
   WHERE EXISTS (SELECT 1 FROM replayed)
      OR (($3::uuid IS NULL OR EXISTS (SELECT 1 FROM touched))
-         AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM course)))
+         AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM course))
+         AND (SELECT count(*) FROM documents WHERE owner_id = $2::uuid) < ${DOCUMENT_OWNER_LIMIT})
   ON CONFLICT (owner_id, idempotency_key) DO UPDATE SET idempotency_key = documents.idempotency_key
   RETURNING ${documentMeta()}, request_hash`;
 
@@ -214,29 +221,41 @@ export const GET_DOCUMENT_VERSION = `
   SELECT version, title, created_at, substr(content, $4::integer + 1, $5::integer) AS content_slice,
          char_length(content) AS total_chars
   FROM document_versions WHERE owner_id = $1 AND document_id = $2 AND version = $3::integer`;
+// Read again with a fresh snapshot when a text change was refused (document_version_limit).
+export const COUNT_DOCUMENT_VERSIONS = `
+  SELECT count(*)::integer AS stored FROM document_versions WHERE owner_id = $1 AND document_id = $2`;
 export const LIST_DOCUMENT_VERSIONS = `
   SELECT version, title, char_length(content) AS chars, created_at
   FROM document_versions WHERE owner_id = $1 AND document_id = $2
   ORDER BY version DESC
   LIMIT $3`;
 
-// Full-text search with the 'simple' configuration and the expression of the GIN index of
-// migration 008. plainto_tsquery reads the user's text as plain words joined by AND: operators,
-// quotes or punctuation in it are never syntax, so it can neither fail nor change the query.
-// The snippet is cut to 300 characters here, so the whole text never leaves the database.
+// Every ASCII character that is not a letter or a digit, as in the search_vector column of
+// migration 008: the query is split into words exactly like the stored text.
+export const SEARCH_SEPARATORS = '[\\u0001-\\u002F\\u003A-\\u0040\\u005B-\\u0060\\u007B-\\u007F]+';
+// Full-text search on the search_vector column of migration 008 (GIN index documents_search): the
+// words are read from the index, never recomputed from the texts. plainto_tsquery reads the user's
+// text as plain words joined by AND: operators, quotes or punctuation in it are never syntax, so it
+// can neither fail nor change the query. The rows are chosen and limited first (`found`); only
+// those few get a snippet, cut to 300 characters here, so the whole text never leaves the database.
 export const SEARCH_DOCUMENTS = `
-  WITH search AS (SELECT plainto_tsquery('simple', $2::text) AS query)
+  WITH search AS (
+    SELECT plainto_tsquery('simple', regexp_replace($2::text, '${SEARCH_SEPARATORS}', ' ', 'g')) AS query),
+  found AS (
+    SELECT d.id, ts_rank(d.search_vector, search.query) AS rank
+    FROM documents d, search
+    WHERE d.owner_id = $1 AND d.status = 'active'
+      AND d.search_vector @@ search.query
+      AND ($3::uuid IS NULL OR d.project_id = $3::uuid)
+      AND ($4::uuid IS NULL OR d.course_id = $4::uuid)
+      AND ($5::text IS NULL OR d.kind = $5::text)
+    ORDER BY rank DESC, d.updated_at DESC, d.id
+    LIMIT $6)
   SELECT ${documentMeta('d.')},
          left(ts_headline('simple', d.content, search.query,
            'StartSel="", StopSel="", MaxFragments=1, MaxWords=40, MinWords=15'), 300) AS snippet
-  FROM documents d, search
-  WHERE d.owner_id = $1 AND d.status = 'active'
-    AND to_tsvector('simple', d.title || ' ' || d.content) @@ search.query
-    AND ($3::uuid IS NULL OR d.project_id = $3::uuid)
-    AND ($4::uuid IS NULL OR d.course_id = $4::uuid)
-    AND ($5::text IS NULL OR d.kind = $5::text)
-  ORDER BY ts_rank(to_tsvector('simple', d.title || ' ' || d.content), search.query) DESC, d.updated_at DESC, d.id
-  LIMIT $6`;
+  FROM found f JOIN documents d ON d.id = f.id AND d.owner_id = $1, search
+  ORDER BY f.rank DESC, d.updated_at DESC, d.id`;
 
 // Changes a document and saves the version it replaces in ONE statement, so both happen or
 // neither does. How concurrent changes are kept apart:
@@ -249,6 +268,13 @@ export const SEARCH_DOCUMENTS = `
 //   links change the row without a new version.
 // * The resulting row must still be valid (length, a profile without links, links of the same
 //   owner); otherwise nothing is written and no row is returned.
+// * A change of title or text is refused when the document already keeps DOCUMENT_VERSION_LIMIT
+//   versions (metadata changes still work). The count is exact although this statement cannot see
+//   versions that a change committed while it waited for the lock: every change of text stores the
+//   number of the version it replaces, so the stored numbers always reach `version - 1`, and the
+//   ones this statement cannot see are exactly those above the newest one it sees (`stored`).
+// * `restored` uses the same snapshot: a version created by a change that committed while this one
+//   waited is not visible yet, and the statement changes nothing; the service tries once more.
 // $1 owner, $2 id, $3 now, $4 expected_version, $5 title, $6 content (replace), $7 append,
 // $8 restore_version, $9 tags, $10 kind, $11 status, $12/$13 set project, $14/$15 set course.
 export const UPDATE_DOCUMENT = `
@@ -257,8 +283,12 @@ export const UPDATE_DOCUMENT = `
   restored AS (
     SELECT title, content FROM document_versions
     WHERE owner_id = $1 AND document_id = $2 AND version = $8::integer),
+  visible AS (
+    SELECT count(*)::integer AS rows, max(version) AS newest FROM document_versions
+    WHERE owner_id = $1 AND document_id = $2),
   proposed AS (
     SELECT c.id, c.owner_id, c.version, c.title AS old_title, c.content AS old_content,
+           v.rows + (c.version - 1 - COALESCE(v.newest, c.version - 1)) AS stored,
            c.content_updated_at AS old_saved_at, c.project_id AS old_project_id,
            COALESCE($5::text, r.title, c.title) AS title,
            CASE WHEN $6::text IS NOT NULL THEN $6::text
@@ -271,13 +301,14 @@ export const UPDATE_DOCUMENT = `
                 WHEN $14::boolean AND $15::uuid IS NOT NULL THEN NULL ELSE c.project_id END AS project_id,
            CASE WHEN $14::boolean THEN $15::uuid
                 WHEN $12::boolean AND $13::uuid IS NOT NULL THEN NULL ELSE c.course_id END AS course_id
-    FROM current c LEFT JOIN restored r ON true
+    FROM current c CROSS JOIN visible v LEFT JOIN restored r ON true
     WHERE ($4::integer IS NULL OR c.version = $4::integer)
       AND ($8::integer IS NULL OR r.content IS NOT NULL)),
   checked AS (
     SELECT p.*, (p.title IS DISTINCT FROM p.old_title OR p.content IS DISTINCT FROM p.old_content) AS text_changed
     FROM proposed p
-    WHERE char_length(p.content) <= 100000
+    WHERE char_length(p.content) <= ${DOCUMENT_MAX_CHARS}
+      AND ((p.title = p.old_title AND p.content = p.old_content) OR p.stored < ${DOCUMENT_VERSION_LIMIT})
       AND (p.kind <> 'profile' OR (p.project_id IS NULL AND p.course_id IS NULL))
       AND (NOT $12::boolean OR $13::uuid IS NULL
            OR EXISTS (SELECT 1 FROM projects WHERE id = $13::uuid AND owner_id = $1))
@@ -396,6 +427,7 @@ export function domainOperations(run) {
       return (await query(GET_DOCUMENT_VERSION, [owner, id, version, offset, max_chars]))[0];
     },
     listDocumentVersions(owner, id, limit) { return query(LIST_DOCUMENT_VERSIONS, [owner, id, limit]); },
+    async countDocumentVersions(owner, id) { return (await query(COUNT_DOCUMENT_VERSIONS, [owner, id]))[0].stored; },
     searchDocuments(owner, { query: search, project_id, course_id, kind, limit }) {
       return query(SEARCH_DOCUMENTS, [owner, search, project_id, course_id, kind, limit]);
     },

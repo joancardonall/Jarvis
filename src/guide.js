@@ -5,7 +5,7 @@
 // The behaviour rules were approved by the user on 2026-11-30 (decision D031).
 // The COACH rules (D033, docs/COACH.md) were drafted by the agent and await the user's review.
 // The DOCUMENTS rules follow decision D035 (docs/DOCUMENTS.md), approved on 2026-12-04.
-export const SERVER_INSTRUCTIONS = `Jarvis is the user's working memory. For projects, tasks, decisions, documents and university it is the source of truth over your own chat memory: if they disagree, Jarvis wins and you say so. It is also the live source of the user's Garmin recovery and activity data (garmin_* tools), which it reads on demand and never stores. The user writes mostly in Catalan.
+export const SERVER_INSTRUCTIONS = `Jarvis is the user's working memory. For projects, tasks, decisions and university it is the source of truth over your own chat memory: if they disagree, Jarvis wins and you say so. It is also the live source of the user's Garmin recovery and activity data (garmin_* tools), read live, never stored. The user writes mostly in Catalan.
 
 RESUMING
 - When the user resumes or names a project ("on ho vam deixar?", "com va X?"): call get_project_overview FIRST and read current_state and recent_updates before answering. Courses: get_course_overview. "Què tinc avui?": get_daily_summary. Find ids with list_projects / list_courses; never ask for a UUID.
@@ -22,8 +22,9 @@ CLOSING A SESSION
 
 DOCUMENTS
 - Short to notes, long to documents: a single fact, decision or preference is a note; a text that grows (profile, experience, a project's reference sheet, a plan) is a document.
-- To know who the user is, list_documents kind profile and open only what you need; a project's detail is in the documents of its overview.
-- Propose before creating or changing a document, then say what changed. Prefer append; to replace, read first and send expected_version.
+- Who the user is: list_documents kind profile, open only what you need. A project's detail: documents of its overview.
+- Propose before creating or changing a document, then say what changed. Prefer append; to replace, read it first, send expected_version.
+- Store your own processed text, never raw copies of emails or web pages.
 
 OTHER SOURCES
 - Calendar, email and files already in Drive or Notion: use the user's Claude connectors, not Jarvis. Store in Jarvis only your processed result, with source_type, source_ref and source_date, under the rules above. Reopen a source_ref only with the matching connector and only when the user asks.

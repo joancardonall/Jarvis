@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { databaseTargets, runSafely, writePrivate } from './ops-config.js';
 import { migrate, grantRuntime, RUNTIME_PRIVILEGE_CHECK, snapshotData, restoreData, snapshotRows, purgeDiscarded, purgeArguments,
   listConnections, revokeConnections } from './database-ops.js';
+import { DOCUMENT_VERSIONS_KEPT } from '../src/documents.js';
 
 await runSafely(async () => {
   const config = parseEnv(await readFile('.env.database', 'utf8'));
@@ -44,7 +45,11 @@ await runSafely(async () => {
       const outcome = await purgeDiscarded(client, { days, confirm });
       console.log(outcome.confirmed ? `Permanently erased (discarded more than ${days} days ago):`
         : `PREVIEW, nothing erased. Would erase (discarded more than ${days} days ago):`);
-      for (const [table, rows] of Object.entries(outcome.erased)) console.log(`  ${table}: ${rows}`);
+      for (const [table, rows] of Object.entries(outcome.erased)) {
+        console.log(table === 'document_versions_trimmed'
+          ? `  ${table}: ${rows} (versions older than ${days} days, beyond the newest ${DOCUMENT_VERSIONS_KEPT} of each kept document)`
+          : `  ${table}: ${rows}`);
+      }
       console.log(`Kept because they also belong to something live (only unlinked): tasks ${outcome.unlinked.tasks}, notes ${outcome.unlinked.notes}, ` +
         `documents ${outcome.unlinked.documents}`);
       console.log(`Kept because something kept still uses them (archived but in use): gym_exercises ${outcome.kept.gym_exercises}, ` +

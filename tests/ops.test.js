@@ -129,6 +129,10 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       'ALTER TABLE documents ADD COLUMN x int', 'DROP TABLE document_versions']) {
       await assert.rejects(runtime.query(query), { code: '42501' }, query);
     }
+    // The search column of documents is computed by PostgreSQL: no role can write it, and the
+    // runtime role has no UPDATE on it either.
+    await assert.rejects(runtime.query("UPDATE documents SET search_vector = to_tsvector('x')"), { code: '428C9' });
+    assert.equal((await runtime.query("SELECT has_column_privilege('public.documents', 'search_vector', 'UPDATE') AS can")).rows[0].can, false);
     const roles = await migrator.query("SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname='jarvis_runtime'");
     assert.ok(Object.values(roles.rows[0]).every(value => value === false));
 
@@ -271,6 +275,9 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     const archivedDocument = await services.documents.create(ownerA, { title: 'Archived document', content: 'First', kind: 'note' });
     await services.documents.update(ownerA, { document_id: archivedDocument.id, append: 'Second' });
     await services.documents.update(ownerA, { document_id: archivedDocument.id, status: 'archived' });
+    // A long history: 55 versions, 54 stored. The purge trims the old ones beyond the newest 50.
+    const historyDocument = await services.documents.create(ownerA, { title: 'Long history', content: 'v1', kind: 'note' });
+    for (let index = 2; index <= 55; index += 1) await services.documents.update(ownerA, { document_id: historyDocument.id, append: `v${index}` });
     await migrator.query("UPDATE projects SET status = 'archived' WHERE id = $1", [doomed.id]);
     await migrator.query("UPDATE courses SET status = 'archived' WHERE id = $1", [oldCourse.id]);
     const future = new Date(Date.UTC(2032, 0, 1));
@@ -313,6 +320,9 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
       [{ project_id: null, content: 'Kept text' }]);
     assert.equal(await exists('documents', sheet.id), true);
     assert.equal((await migrator.query('SELECT count(*) FROM document_versions WHERE document_id = $1', [sheet.id])).rows[0].count, '4');
+    assert.equal(preview.erased.document_versions_trimmed, 4);
+    assert.deepEqual((await migrator.query('SELECT min(version), max(version), count(*)::integer AS n FROM document_versions WHERE document_id = $1',
+      [historyDocument.id])).rows, [{ min: 5, max: 54, n: 50 }]);
     assert.equal(await exists('tasks', bothDoomed.id), false);
     assert.deepEqual((await migrator.query('SELECT project_id, course_id FROM tasks WHERE id = $1', [sharedTask.id])).rows,
       [{ project_id: null, course_id: liveCourse.id }]);
@@ -343,6 +353,9 @@ test('real PostgreSQL: limited roles, tracked migrations, runtime privileges and
     assert.equal((await migrator.query('SELECT count(*) FROM summary_runs')).rows[0].count, '0');
     const repeat = await purgeDiscarded(migrator, { days: 30, confirm: true, now: future });
     assert.ok(Object.values(repeat.erased).every(rows => rows === 0));
+    // A trimmed document keeps working: the next change is version 56 and the history count stays exact.
+    assert.equal((await services.documents.update(ownerA, { document_id: historyDocument.id, append: 'v56' })).version, 56);
+    assert.equal((await services.documents.versions(ownerA, { document_id: historyDocument.id, limit: 200 })).versions.length, 51);
     assert.deepEqual(repeat.unlinked, { tasks: 0, notes: 0, documents: 0 });
     assert.deepEqual(repeat.kept, purged.kept);
     // A gym token cannot shorten the grace period of D027: items discarded or archived "today" (the

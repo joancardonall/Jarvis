@@ -94,7 +94,7 @@ export function createApp(repositoryFactory = env => neonRepository(env.DATABASE
         services.garmin = createGarminService(env, { fetchUpstream, clock });
         if (url.pathname === '/mcp') {
           // Bound the body before handing parsed JSON back through the official transport. The
-          // limit is 512 KiB so create_document and update_document can carry 100,000 characters.
+          // limit is 1 MiB so create_document and update_document can carry 100,000 characters.
           let incoming = request;
           if (request.method === 'POST') {
             const body = await readJson(request, DOCUMENT_MAX_BYTES);

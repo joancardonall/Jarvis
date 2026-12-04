@@ -1,4 +1,5 @@
 import { memoryGym } from './memory-gym.js';
+import { DOCUMENT_OWNER_LIMIT, DOCUMENT_VERSION_LIMIT } from '../src/documents.js';
 
 // Deterministic storage simulator; never presented as PostgreSQL validation.
 export function memoryRepository() {
@@ -223,6 +224,7 @@ export function memoryRepository() {
       if (existing) return documentMeta(existing);
       if (document.project_id && rows.get(document.project_id)?.owner_id !== document.owner_id) return undefined;
       if (document.course_id && !ownCourse(document.owner_id, document.course_id)) return undefined;
+      if (documents.filter(row => row.owner_id === document.owner_id).length >= DOCUMENT_OWNER_LIMIT) return undefined;
       touch(document.owner_id, document.project_id, now);
       const row = { ...document, tags: [...document.tags], status: 'active', version: 1, created_at: now, updated_at: now,
         content_updated_at: now };
@@ -252,7 +254,11 @@ export function memoryRepository() {
         .sort((a, b) => b.version - a.version).slice(0, limit)
         .map(item => ({ version: item.version, title: item.title, chars: chars(item.content), created_at: item.created_at }));
     },
-    // "All words present, case-insensitive", like plainto_tsquery with the 'simple' configuration.
+    async countDocumentVersions(owner, id) {
+      return versions.filter(item => item.owner_id === owner && item.document_id === id).length;
+    },
+    // "All words present, case-insensitive", like plainto_tsquery with the 'simple' configuration
+    // on the search_vector column: punctuation (/, ., @, -, ', ·) separates words.
     // Results are ordered by date only (PostgreSQL also ranks them), so tests compare sets.
     async searchDocuments(owner, { query, project_id, course_id, kind, limit }) {
       const wanted = words(query);
@@ -286,6 +292,7 @@ export function memoryRepository() {
       if (setProject && changes.project_id && rows.get(changes.project_id)?.owner_id !== owner) return undefined;
       if (setCourse && changes.course_id && !ownCourse(owner, changes.course_id)) return undefined;
       const textChanged = title !== row.title || content !== row.content;
+      if (textChanged && versions.filter(item => item.document_id === id).length >= DOCUMENT_VERSION_LIMIT) return undefined;
       if (textChanged) {
         versions.push({ document_id: id, owner_id: owner, version: row.version, title: row.title, content: row.content,
           created_at: row.content_updated_at });

@@ -70,13 +70,29 @@ test('logical snapshot rejects corruption, wrong migrations, old formats and inv
   assert.throws(() => packSnapshot({ ...payload, gym_exercises: [{ ...gymExercise, muscle_group: 'neck' }] }));
   assert.throws(() => packSnapshot({ ...payload, gym_templates: [{ ...gymTemplate, exercises: [{ exercise_id: id, sets: 0, rest_seconds: null }] }] }));
   assert.throws(() => packSnapshot({ ...payload, gym_workouts: [{ ...gymWorkout, source: 'strong' }] }));
-  for (const broken of [{ kind: 'diary' }, { title: '' }, { title: 'x'.repeat(201) }, { content: 'x'.repeat(100001) }, { tags: ['UPPER'] },
+  for (const broken of [{ kind: 'diary' }, { title: '' }, { title: 'x'.repeat(201) }, { title: '😀'.repeat(201) }, { title: 'Two\nlines' },
+    { title: 'Bidi \u202E' }, { title: 'Line\u2028sep' }, { content: 'x'.repeat(100001) }, { tags: ['UPPER'] },
     { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) }, { version: 0 }, { status: 'deleted' }, { content_updated_at: undefined },
     { extra: true }]) {
     assert.throws(() => packSnapshot({ ...payload, documents: [{ ...document, ...broken }] }), JSON.stringify(broken).slice(0, 60));
   }
   assert.throws(() => packSnapshot({ ...payload, document_versions: [{ ...documentVersion, version: 0 }] }));
   assert.throws(() => packSnapshot({ ...payload, document_versions: [{ ...documentVersion, id }] }));
+  assert.throws(() => packSnapshot({ ...payload, document_versions: [{ ...documentVersion, title: 'Tab\there' }] }));
+  // A 200-emoji title is 200 characters (400 UTF-16 units): valid, as in PostgreSQL.
+  assert.ok(packSnapshot({ ...payload, documents: [{ ...document, title: '😀'.repeat(200) }] }));
+  // The growth limits of the application (1,000 documents per owner, 500 stored versions per
+  // document) are the limits of a backup too, with a message that names the remedy.
+  const manyVersions = Array.from({ length: 501 }, (_, index) => ({ ...documentVersion, version: index + 1, content: '' }));
+  assert.throws(() => packSnapshot({ ...payload, document_versions: manyVersions }), /snapshot_document_limit: 501 stored versions of one document \(limit 500\)[\s\S]*data:purge/);
+  assert.ok(packSnapshot({ ...payload, document_versions: manyVersions.slice(0, 500) }));
+  const manyDocuments = Array.from({ length: 1001 }, () => ({ ...document, id: crypto.randomUUID(), content: '' }));
+  assert.throws(() => packSnapshot({ ...payload, documents: manyDocuments }), /snapshot_document_limit: 1001 documents of one owner \(limit 1000\)/);
+  const twoOwners = manyDocuments.map((row, index) => (index % 2 ? { ...row, owner_id: crypto.randomUUID() } : row));
+  assert.ok(packSnapshot({ ...payload, documents: twoOwners }));
+  const { createHash: sha6 } = await import('node:crypto');
+  await assert.rejects(validateSnapshot({ payload: { ...payload, document_versions: manyVersions },
+    sha256: sha6('sha256').update(JSON.stringify({ ...payload, document_versions: manyVersions })).digest('hex') }), /snapshot_document_limit/);
 
   // A format 5 backup (before documents, migrations 001-007) is still restorable: no documents.
   const { '008': _documentsMigration, ...format5Migrations } = migrations;

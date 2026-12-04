@@ -45,7 +45,7 @@ export async function handleApi(request, url, { services, owner, readJson, sendS
   }
   const route = `${request.method} ${parts.join('/')}`;
   // The idempotency key travels in a header, never in the JSON body.
-  // Only the documents routes accept bodies of up to 512 KiB (a whole document); the rest keep 16 KiB.
+  // Only the documents routes accept bodies of up to 1 MiB (a whole document); the rest keep 16 KiB.
   const maxBytes = collection === 'documents' ? DOCUMENT_MAX_BYTES : undefined;
   const creation = async code => {
     const body = objectBody(await readJson(request, maxBytes), code);

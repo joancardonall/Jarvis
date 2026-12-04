@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { MUSCLES as GYM_MUSCLES, EXERCISE_KINDS as GYM_EXERCISE_KINDS, SET_KINDS as GYM_SET_KINDS } from '../src/gym.js';
+import { DOCUMENT_OWNER_LIMIT, DOCUMENT_VERSION_LIMIT, DOCUMENT_VERSIONS_KEPT, TITLE_FORBIDDEN } from '../src/documents.js';
 
 const checksum = value => createHash('sha256').update(value).digest('hex');
 export async function migrationDefinition() {
@@ -158,9 +159,11 @@ export const RUNTIME_PRIVILEGE_CHECK = `SELECT
     NOT has_column_privilege(current_user,'public.documents','id','UPDATE') AS document_id_fixed,
     NOT has_column_privilege(current_user,'public.documents','request_hash','UPDATE') AS document_fingerprint_fixed,
     NOT has_table_privilege(current_user,'public.documents','DELETE') AS no_document_delete,
+    NOT has_table_privilege(current_user,'public.documents','TRUNCATE') AS no_document_truncate,
     has_table_privilege(current_user,'public.document_versions','SELECT, INSERT') AS can_save_document_versions,
     NOT has_any_column_privilege(current_user,'public.document_versions','UPDATE') AS no_document_version_update,
     NOT has_table_privilege(current_user,'public.document_versions','DELETE') AS no_document_version_delete,
+    NOT has_table_privilege(current_user,'public.document_versions','TRUNCATE') AS no_document_version_truncate,
     NOT has_schema_privilege(current_user,'public','CREATE') AS no_ddl
     FROM pg_roles WHERE rolname=current_user`;
 
@@ -185,8 +188,10 @@ const priority = z.enum(['low', 'normal', 'high']);
 const muscle = z.enum(GYM_MUSCLES);
 const gymName = z.string().min(1).max(100);
 const numericText = z.string().regex(/^-?\d{1,4}(\.\d{1,20})?$/);
-// Documents count characters as code points, like PostgreSQL's char_length.
-const documentTitle = z.string().min(1).max(200);
+// Documents count characters as code points, like PostgreSQL's char_length; a title is one line
+// (the same rule as the CHECK of migration 008).
+const documentTitle = z.string().refine(value => value.trim().length > 0 && Array.from(value).length <= 200 &&
+  !TITLE_FORBIDDEN.test(value));
 const documentText = z.string().refine(value => Array.from(value).length <= 100000);
 // Order matters for restoring: a table comes after the tables it references.
 const TABLES = {
@@ -249,8 +254,10 @@ const payloadSchema = z.object({ format: z.union([z.literal(2), z.literal(3), z.
   projects: z.array(TABLES.projects).max(10000), courses: z.array(TABLES.courses).max(1000).default([]),
   course_groups: z.array(TABLES.course_groups).max(10000).default([]),
   tasks: z.array(TABLES.tasks).max(50000), notes: z.array(TABLES.notes).max(50000),
-  documents: z.array(TABLES.documents).max(10000).default([]),
-  document_versions: z.array(TABLES.document_versions).max(100000).default([]),
+  // The growth limits of the application (src/documents.js) are checked per owner and per document
+  // below (documentLimitProblem): 1,000 documents per owner, 500 stored versions per document.
+  documents: z.array(TABLES.documents).max(DOCUMENT_OWNER_LIMIT * 10).default([]),
+  document_versions: z.array(TABLES.document_versions).max(DOCUMENT_OWNER_LIMIT * 10 * DOCUMENT_VERSION_LIMIT).default([]),
   gym_exercises: z.array(TABLES.gym_exercises).max(10000).default([]),
   gym_templates: z.array(TABLES.gym_templates).max(10000).default([]),
   gym_workouts: z.array(TABLES.gym_workouts).max(100000).default([]),
@@ -261,16 +268,44 @@ export async function migrationHashes() {
   return Object.fromEntries([['001', (await migrationDefinition()).hash], ...later.map(item => [item.version, item.hash])]);
 }
 
+// The same growth limits as the application: a file above them was not written by Jarvis (or the
+// limits changed) and is refused with a message that says what to do.
+function documentLimitProblem(payload) {
+  const count = (rows, key) => rows.reduce((counts, row) => counts.set(key(row), (counts.get(key(row)) ?? 0) + 1), new Map());
+  const owners = Math.max(0, ...count(payload.documents, row => row.owner_id).values());
+  const versions = Math.max(0, ...count(payload.document_versions, row => row.document_id).values());
+  if (owners > DOCUMENT_OWNER_LIMIT) return `${owners} documents of one owner (limit ${DOCUMENT_OWNER_LIMIT})`;
+  if (versions > DOCUMENT_VERSION_LIMIT) return `${versions} stored versions of one document (limit ${DOCUMENT_VERSION_LIMIT})`;
+  return null;
+}
+const checkDocumentLimits = payload => {
+  const problem = documentLimitProblem(payload);
+  if (problem) {
+    throw new Error(`snapshot_document_limit: ${problem}. Archive what is not needed and run ` +
+      '`npm run data:purge -- --days N` (preview first; it also trims old document versions), then back up again.');
+  }
+  return payload;
+};
+
 export function packSnapshot(payload) {
-  const validated = payloadSchema.parse(payload);
-  return { payload: validated, sha256: checksum(JSON.stringify(validated)) };
+  const validated = checkDocumentLimits(payloadSchema.parse(payload));
+  let text;
+  try { text = JSON.stringify(validated); } catch (error) {
+    // A JavaScript string cannot hold more than about 500 MB: the backup is one JSON file.
+    if (error instanceof RangeError) {
+      throw new Error('snapshot_too_large: the backup does not fit in one file. Run `npm run data:purge -- --days N` ' +
+        '(preview first) to erase archived documents and trim old document versions, then back up again.');
+    }
+    throw error;
+  }
+  return { payload: validated, sha256: checksum(text) };
 }
 
 // A snapshot is restorable when it is intact and every migration it was taken under is still one
 // of ours, unchanged. Newer migrations are fine: they are applied before the rows are inserted.
 export async function validateSnapshot(snapshot) {
   if (snapshot?.sha256 !== checksum(JSON.stringify(snapshot?.payload))) throw new Error('invalid_snapshot');
-  const payload = payloadSchema.parse(snapshot.payload);
+  const payload = checkDocumentLimits(payloadSchema.parse(snapshot.payload));
   const current = await migrationHashes();
   const taken = Object.entries(payload.migrations);
   if (!taken.length || !taken.every(([version, sha]) => current[version] === sha)) throw new Error('invalid_snapshot');
@@ -342,7 +377,11 @@ export async function restoreData(client, snapshot) {
 // Permanently erases what the user already discarded (forgotten notes, cancelled tasks, archived
 // projects and courses with everything inside them; discarded gym workouts and sets, and archived
 // gym templates and exercises nothing kept uses; archived documents with their versions) once it
-// is older than `days`, plus expired operational rows. With confirm = false everything runs and is rolled back: an exact preview.
+// is older than `days`, plus expired operational rows. It also trims the version history of the
+// documents that are kept: stored versions older than `days`, except the newest
+// DOCUMENT_VERSIONS_KEPT of each document (the remedy for document_version_limit). A document that
+// is not erased is never erased with its project or course, whatever its status: it only loses the
+// link. With confirm = false everything runs and is rolled back: an exact preview.
 // Command-line arguments of the purge: `--days N` and `--confirm`, nothing else. Erasing needs an
 // explicit period, so a typo (`--day 90`, `--days=90`, an empty value) can never erase with a default.
 export function purgeArguments(args) {
@@ -375,10 +414,18 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
   await client.query('BEGIN');
   try {
     // Documents (D035): archived documents older than the period, with their versions (first: they
-    // point to the document). A document that is kept is never erased with its project or course:
-    // it only loses the link to what is being erased.
+    // point to the document). A document that is kept (active, or archived more recently) is never
+    // erased with its project or course: it only loses the link to what is being erased (below).
     const documentVersionsErased = await count(`DELETE FROM public.document_versions WHERE document_id IN (${archivedDocuments})`);
     const documentsErased = await count(`DELETE FROM public.documents WHERE id IN (${archivedDocuments})`);
+    // Old versions of the documents that are kept: older than the period and not among the newest
+    // DOCUMENT_VERSIONS_KEPT of their document. The newest ones are never touched, so the stored
+    // numbers keep reaching `version - 1` (UPDATE_DOCUMENT counts on it).
+    const documentVersionsTrimmed = await count(`DELETE FROM public.document_versions v USING (
+        SELECT document_id, version, row_number() OVER (PARTITION BY document_id ORDER BY version DESC) AS newest
+        FROM public.document_versions) ranked
+      WHERE v.document_id = ranked.document_id AND v.version = ranked.version
+        AND ranked.newest > ${DOCUMENT_VERSIONS_KEPT} AND v.created_at < $1`);
     // A task or note inside an archived project (or course) that also belongs to a live course (or
     // project) is still in use: it only loses the link to what is being erased.
     const unlinked = {};
@@ -393,6 +440,7 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
     const erased = {
       documents: documentsErased,
       document_versions: documentVersionsErased,
+      document_versions_trimmed: documentVersionsTrimmed,
       notes: await count(`DELETE FROM public.notes WHERE (status = 'inactive' AND updated_at < $1)
         OR project_id IN (${archivedProjects}) OR course_id IN (${archivedCourses})`),
       tasks: await count(`DELETE FROM public.tasks WHERE (status = 'cancelled' AND updated_at < $1)

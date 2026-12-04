@@ -361,20 +361,27 @@ test('real PostgreSQL: migration 008 on existing data; documents follow the shar
     const linked = await service.create(ownerA, { kind: 'reference', title: 'Linked to legacy', content: 'x', project_id: legacy.id });
     assert.equal(linked.project_id, legacy.id);
 
-    // The search condition is exactly the expression of the GIN index of the migration, so
-    // PostgreSQL can answer it from the index (shown with the table scan disabled).
-    const { SEARCH_DOCUMENTS } = await import('../src/domain-repository.js');
-    const condition = "to_tsvector('simple', d.title || ' ' || d.content) @@ search.query";
-    assert.ok(SEARCH_DOCUMENTS.includes(condition));
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query('SET LOCAL enable_seqscan = off');
-      const plan = (await client.query(`EXPLAIN WITH search AS (SELECT plainto_tsquery('simple', $1::text) AS query)
-        SELECT d.id FROM documents d, search WHERE ${condition}`, ['bicicleta'])).rows.map(row => row['QUERY PLAN']).join('\n');
-      assert.match(plan, /documents_search/);
-      await client.query('ROLLBACK');
-    } finally { client.release(); }
+    // Search reads the stored search_vector column through its GIN index: the planner chooses the
+    // index by itself (no setting forced) once the table has realistic statistics. The query is
+    // split into words with the same separators as the column.
+    const { SEARCH_DOCUMENTS, SEARCH_SEPARATORS } = await import('../src/domain-repository.js');
+    assert.ok((await sql('008_documents.sql')).includes(`'${SEARCH_SEPARATORS}'`));
+    const ownerC = crypto.randomUUID();
+    await pool.query(`INSERT INTO documents (id, owner_id, kind, title, content, request_hash)
+      SELECT gen_random_uuid(), $1, 'note', 'Synthetic filler ' || g, 'filler text number ' || g || ' ' || repeat('lorem ', 50),
+             repeat('a', 64) FROM generate_series(1, 3000) AS g`, [ownerC]);
+    await pool.query(`INSERT INTO documents (id, owner_id, kind, title, content, request_hash)
+      VALUES (gen_random_uuid(), $1, 'note', 'Rare', 'the word zebrafish appears once', repeat('a', 64))`, [ownerC]);
+    await pool.query('ANALYZE documents');
+    const params = [ownerC, 'zebrafish', null, null, null, 21];
+    const plan = (await pool.query(`EXPLAIN ${SEARCH_DOCUMENTS}`, params)).rows.map(row => row['QUERY PLAN']).join('\n');
+    assert.match(plan, /Bitmap Index Scan on documents_search/, plan);
+    assert.doesNotMatch(plan, /Seq Scan on documents/, plan);
+    assert.equal((await pool.query(SEARCH_DOCUMENTS, params)).rows.length, 1);
+    // The column is computed by PostgreSQL from title and text; nobody writes it.
+    assert.equal((await pool.query(`SELECT search_vector::text AS words FROM documents WHERE owner_id = $1 AND title = 'Rare'`,
+      [ownerC])).rows[0].words, "'appears':5 'once':6 'rare':1 'the':2 'word':3 'zebrafish':4");
+    await assert.rejects(pool.query("UPDATE documents SET search_vector = to_tsvector('x') WHERE owner_id = $1", [ownerC]), { code: '428C9' });
 
     // The database itself refuses what the validation refuses, whatever the application does.
     const insert = (fields = {}) => {
@@ -387,6 +394,9 @@ test('real PostgreSQL: migration 008 on existing data; documents follow the shar
     const course = (await pool.query('SELECT id FROM courses WHERE owner_id = $1 LIMIT 1', [ownerA])).rows[0].id;
     for (const [fields, code] of [
       [{ kind: 'diary' }, '23514'], [{ title: '  ' }, '23514'], [{ title: 'Two\nlines' }, '23514'], [{ title: 'x'.repeat(201) }, '22001'],
+      [{ title: 'Tab\there' }, '23514'], [{ title: 'C1\u0085' }, '23514'], [{ title: 'Line\u2028sep' }, '23514'],
+      [{ title: 'Para\u2029sep' }, '23514'], [{ title: 'Bidi \u202E' }, '23514'], [{ title: 'Isolate \u2066' }, '23514'],
+      [{ title: 'Del\u007f' }, '23514'], [{ title: '😀'.repeat(201) }, '22001'],
       [{ content: 'x'.repeat(100001) }, '23514'], [{ tags: ['UPPER'] }, '23514'], [{ tags: ['with space'] }, '23514'],
       [{ tags: [''] }, '23514'], [{ tags: ['x'.repeat(41)] }, '23514'], [{ tags: Array.from({ length: 11 }, (_, i) => `t${i}`) }, '23514'],
       [{ tags: ['a', null] }, '23514'], [{ tags: ['a,b'] }, '23514'],
@@ -394,6 +404,8 @@ test('real PostgreSQL: migration 008 on existing data; documents follow the shar
       [{ project_id: foreignProject.id }, '23503'], [{ request_hash: 'bad' }, '23514'],
     ]) await assert.rejects(insert(fields), { code }, JSON.stringify(fields).slice(0, 80));
     assert.equal((await insert({ content: '😀'.repeat(100000), tags: Array.from({ length: 10 }, (_, i) => `t-${i}`) })).rowCount, 1);
+    assert.equal((await insert({ title: '😀'.repeat(200) })).rowCount, 1);
+    assert.equal((await insert({ title: 'Accents àéíòú, ·, «» and – dashes' })).rowCount, 1);
     for (const [query, code] of [
       ["UPDATE documents SET status = 'deleted'", '23514'], ['UPDATE documents SET version = 0', '23514'],
       ['UPDATE documents SET owner_id = NULL', '23502'],
@@ -430,6 +442,66 @@ test('real PostgreSQL: migration 008 on existing data; documents follow the shar
     const versions = await service.versions(ownerA, { document_id: sheet.id, limit: 200 });
     assert.equal(versions.current_version, current + 11);
     assert.deepEqual(versions.versions.map(row => row.version), Array.from({ length: current + 10 }, (_, i) => current + 10 - i));
+
+    // Restore race with two real sessions: session 1 appends inside an open transaction (creating
+    // version 1); the restore of version 1 starts, waits for the row lock, and its snapshot cannot
+    // see that version when session 1 commits. The service reads again, finds it and tries once more.
+    const raced = await service.create(ownerA, { kind: 'note', title: 'Raced', content: 'Original' });
+    const attempts = [];
+    const watched = createDocumentService({ ...storage, updateDocument: async (...args) => {
+      const row = await storage.updateDocument(...args);
+      attempts.push(Boolean(row));
+      return row;
+    } });
+    const session = await pool.connect();
+    try {
+      await session.query('BEGIN');
+      await session.query(UPDATE_DOCUMENT, [ownerA, raced.id, new Date().toISOString(), null, null, null, 'Appended',
+        null, null, null, null, false, null, false, null]);
+      const restoring = watched.update(ownerA, { document_id: raced.id, restore_version: 1 });
+      for (let waited = 0; ; waited += 1) {
+        const waiting = await pool.query(`SELECT count(*)::integer AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%'`);
+        if (waiting.rows[0].n > 0) break;
+        if (waited > 200) throw new Error('restore never waited for the lock');
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      await session.query('COMMIT');
+      const restored = await restoring;
+      assert.deepEqual([attempts, restored.version], [[false, true], 3]);
+      assert.equal((await service.get(ownerA, { document_id: raced.id })).content, 'Original');
+    } finally { session.release(); }
+
+    // Version limit under real concurrency: with 495 versions stored, of ten simultaneous appends
+    // exactly five are saved; the other five are refused with document_version_limit.
+    const { DOCUMENT_VERSION_LIMIT, DOCUMENT_OWNER_LIMIT } = await import('../src/documents.js');
+    const capped = await service.create(ownerA, { kind: 'note', title: 'Capped', content: 'Start' });
+    await pool.query(`INSERT INTO document_versions (document_id, owner_id, version, title, content, created_at)
+      SELECT $1, $2, g, 'Capped', 'old ' || g, now() FROM generate_series(1, $3::integer) AS g`,
+    [capped.id, ownerA, DOCUMENT_VERSION_LIMIT - 5]);
+    await pool.query('UPDATE documents SET version = $2 WHERE id = $1', [capped.id, DOCUMENT_VERSION_LIMIT - 4]);
+    const growing = await Promise.allSettled(Array.from({ length: 10 }, (_, index) =>
+      service.update(ownerA, { document_id: capped.id, append: `More ${index}` })));
+    assert.equal(growing.filter(result => result.status === 'fulfilled').length, 5);
+    assert.ok(growing.filter(result => result.status === 'rejected').every(result => result.reason.code === 'document_version_limit'),
+      JSON.stringify(growing.map(result => result.reason?.code)));
+    assert.equal((await pool.query('SELECT count(*)::integer AS n FROM document_versions WHERE document_id = $1', [capped.id])).rows[0].n,
+      DOCUMENT_VERSION_LIMIT);
+    await assert.rejects(service.update(ownerA, { document_id: capped.id, title: 'Renamed' }), { code: 'document_version_limit' });
+    assert.equal((await service.update(ownerA, { document_id: capped.id, tags: ['full'], status: 'archived' })).version,
+      DOCUMENT_VERSION_LIMIT + 1);
+
+    // Documents per owner (archived included): a fresh owner gets exactly the limit. ownerC, filled
+    // above by direct inserts that skip the application, is past it and cannot create more.
+    const ownerD = crypto.randomUUID();
+    await pool.query(`INSERT INTO documents (id, owner_id, kind, title, content, request_hash)
+      SELECT gen_random_uuid(), $1, 'note', 'Synthetic ' || g, '', repeat('a', 64)
+      FROM generate_series(1, $2::integer) AS g`, [ownerD, DOCUMENT_OWNER_LIMIT - 1]);
+    assert.ok(await service.create(ownerD, { kind: 'note', title: 'Last one', content: '' }));
+    await assert.rejects(service.create(ownerD, { kind: 'note', title: 'One too many', content: '' }), { code: 'document_limit_reached' });
+    await assert.rejects(service.create(ownerC, { kind: 'note', title: 'Over', content: '' }), { code: 'document_limit_reached' });
+    assert.equal((await pool.query('SELECT count(*)::integer AS n FROM documents WHERE owner_id = $1', [ownerD])).rows[0].n,
+      DOCUMENT_OWNER_LIMIT);
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);

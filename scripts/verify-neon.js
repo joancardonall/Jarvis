@@ -93,7 +93,7 @@ await runSafely(async () => {
     assert.equal(resumed.notes.some(found => found.id === entry.id), false);
     assert.ok(client.getInstructions()?.includes('get_project_overview'));
     // Documents (D035): idempotent creation, slices, append with a saved version, search, history,
-    // overview, and a 100,000-character document through the HTTP route (512 KiB body limit).
+    // overview, and a 100,000-character document through the HTTP route (1 MiB body limit).
     const document = await tool('create_document', { title: 'Synthetic Neon document proof', kind: 'reference',
       content: 'Synthetic Neon document text 😀 for the proof.', project_id: first.id, tags: ['neon-proof'],
       idempotency_key: 'jarvis-neon-document-proof' });
