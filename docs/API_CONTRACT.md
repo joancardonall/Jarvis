@@ -13,7 +13,8 @@ desplegats**. Les rutes `garmin/*` de l'entrenador (D033, [COACH](COACH.md)) est
 **desplegades des del 2026-12-02** (verificades amb el compte real des del Mac; la crida
 autenticada pel Worker publicat continua pendent, vegeu [CURRENT_STATE](CURRENT_STATE.md)). Les
 rutes `gym/*` (D034, [GYM_APP](GYM_APP.md)) estan **implementades i verificades en local, no
-desplegades**. API i MCP criden els
+desplegades**. Les rutes `documents` (D035, [DOCUMENTS](DOCUMENTS.md)) estan **implementades a
+`feat/documents` amb proves locals, no desplegades**. API i MCP criden els
 mateixos serveis ([MCP_CONTRACT](MCP_CONTRACT.md)), per tant validació i errors són
 idèntics.
 
@@ -29,7 +30,7 @@ JSON (`Content-Type: application/json`). No hi ha cap ruta `DELETE`.
 | GET /api/v1/projects | Query `status?`, `query?`, `limit?` | 200 `{projects, truncated}` |
 | GET /api/v1/projects/{id} | UUID | 200 projecte; 404 si absent o d'un altre propietari |
 | PATCH /api/v1/projects/{id} | Almenys un de `name`, `description`, `status`, `priority`, `review_at`, `snoozed_until`, `current_state` (D031) | 200 projecte |
-| GET /api/v1/projects/{id}/overview | UUID | 200 `{project, recent_updates, open_tasks, notes, truncated}` (`recent_updates`: D031) |
+| GET /api/v1/projects/{id}/overview | UUID | 200 `{project, recent_updates, open_tasks, notes, documents, truncated}` (`recent_updates`: D031; `documents`: D035) |
 | POST /api/v1/tasks | `title`, `notes?`, `project_id?`, `course_id?`, `due_date?`, `priority?`; `Idempotency-Key?` | 201 tasca, també en replay |
 | GET /api/v1/tasks | Query `project_id?`, `course_id?`, `status?`, `due_before?`, `limit?` | 200 `{tasks, truncated}` |
 | PATCH /api/v1/tasks/{id} | Almenys un de `title`, `notes`, `status`, `priority`, `due_date`, `project_id`, `course_id` | 200 tasca |
@@ -39,8 +40,14 @@ JSON (`Content-Type: application/json`). No hi ha cap ruta `DELETE`.
 | POST /api/v1/courses | `name`, `code?`, `term?`, `notes?`; `Idempotency-Key?` | 201 assignatura, també en replay |
 | GET /api/v1/courses | Query `status?`, `query?`, `limit?` | 200 `{courses, truncated}` |
 | PATCH /api/v1/courses/{id} | Almenys un de `name`, `code`, `term`, `notes`, `status` | 200 assignatura |
-| GET /api/v1/courses/{id}/overview | UUID | 200 `{course, open_tasks, notes, truncated}` |
+| GET /api/v1/courses/{id}/overview | UUID | 200 `{course, open_tasks, notes, documents, truncated}` |
 | PUT /api/v1/courses/{id}/groups | `kind`, `label?`, `teacher?`, `schedule?`, `location?`, `status?` | 200 grup (creat o actualitzat) |
+| POST /api/v1/documents | Cos de fins a **512 KiB**: `title`, `content`, `kind`, `project_id?` o `course_id?`, `tags?`; `Idempotency-Key?` | 201 metadades del document, també en replay (D035) |
+| GET /api/v1/documents | Query `project_id?`, `course_id?`, `kind?`, `tag?`, `status?`, `limit?` | 200 `{documents, truncated}` (metadades, sense text) |
+| GET /api/v1/documents/search | Query `query`, `project_id?`, `course_id?`, `kind?`, `limit?` (1–50, per defecte 20) | 200 `{documents, truncated}` amb `snippet` |
+| GET /api/v1/documents/{id} | Query `version?`, `offset?`, `max_chars?` | 200 document amb un tram de `content` |
+| PATCH /api/v1/documents/{id} | Cos de fins a **512 KiB**: `expected_version?` i almenys un de `content`, `append`, `restore_version`, `title`, `tags`, `kind`, `status`, `project_id`, `course_id` | 200 metadades amb la `version` nova |
+| GET /api/v1/documents/{id}/versions | Query `limit?` | 200 `{document_id, current_version, versions, truncated}` |
 | GET /api/v1/export | Cap | 200 exportació completa |
 | GET /api/v1/daily-summary | Query `date?` | 200 resum del dia |
 | POST /api/v1/daily-summary/send | Sense cos | 200 `{"sent":true,"date":"YYYY-MM-DD"}` |
@@ -147,10 +154,18 @@ s'actualitzen només els camps enviats; si no, es crea. Repetir la petició no d
 per això no porta `Idempotency-Key` (és un `PUT`). Resposta: `id`, `course_id`, `kind`,
 `label`, `teacher`, `schedule`, `location`, `status`, `updated_at`.
 
+## Documents (D035)
+
+Contracte complet (camps, regles de versions i errors) a [DOCUMENTS](DOCUMENTS.md); aquí només
+el que és propi de l'HTTP. La ruta `documents/search` és un nom fix: mai es confon amb un id.
+Els paràmetres numèrics de la query (`version`, `offset`, `max_chars`, `limit`) són enters de
+fins a 6 xifres. Un `PATCH` amb `content` sense `expected_version` respon 422; amb una
+`expected_version` antiga, 409 `document_version_conflict` i no es canvia res.
+
 ## Exportació (D027)
 
 `GET /api/v1/export` retorna tot el que Jarvis guarda del propietari: `exported_at`,
-`truncated`, `truncated_tables` (les llistes tallades pel límit) i les llistes `projects`, `tasks`, `notes`, `courses`, `course_groups` i, des de D034, `gym_exercises`, `gym_templates`, `gym_workouts` i `gym_sets`,
+`truncated`, `truncated_tables` (les llistes tallades pel límit) i les llistes `projects`, `tasks`, `notes`, `courses`, `course_groups` i, des de D034, `gym_exercises`, `gym_templates`, `gym_workouts` i `gym_sets`; des de D035, `documents` (només metadades: el text es llegeix amb `GET /api/v1/documents/{id}`),
 **incloent arxivats, cancel·lats i inactius**, en la mateixa forma pública que la resta de
 rutes (sense propietari, claus d'idempotència ni empremtes). Com a màxim 1.000 files per
 taula (perquè la resposta càpiga en una sola petició; al gimnàs, 5.000 entrenaments i 20.000
@@ -255,7 +270,7 @@ resposta porta `truncated: true`; no hi ha paginació, cal afinar els filtres.
 
 ## Idempotència opcional
 
-Aplica a `POST` de projectes, tasques, notes i assignatures. Els grups (`PUT`) no la
+Aplica a `POST` de projectes, tasques, notes, assignatures i documents. Els grups (`PUT`) no la
 necessiten perquè s'identifiquen per la seva clau natural. Sense clau, cada POST crea un registre nou,
 encara que el contingut sigui igual. Amb clau, identificador ASCII `[A-Za-z0-9._:-]`
 d'1–128 caràcters, es garanteix un únic registre per propietari/clau i tipus. Mateix
@@ -272,7 +287,8 @@ desat el registre. Només reintentar amb la mateixa clau permet deduplicar-lo.
 
 Cos HTTP d'error: `{"error":"code"}`. 400 JSON invàlid o HTTPS requerit,
 401 credencial invàlida/caducada, 403 origen prohibit, 404 recurs/ruta absent,
-409 conflicte d'idempotència, 413 cos >16 KiB (>256 KiB a `gym/sync`), 415 Content-Type incorrecte,
+409 conflicte d'idempotència o de versió, 413 cos >16 KiB (>256 KiB a `gym/sync`; >512 KiB a `/mcp` i a
+les rutes de documents, sempre després d'autenticar), 415 Content-Type incorrecte,
 422 dades/clau/UUID invàlids, 429 Garmin limita peticions, 502 Telegram o Garmin han fallat, 503 configuració incompleta o
 servei no disponible. Errors inesperats es redueixen a 503 sense detall intern.
 
@@ -289,12 +305,15 @@ servei no disponible. Errors inesperats es redueixen a 503 sense detall intern.
 | `project_not_found` | 404 | Projecte inexistent o d'un altre propietari (també en vincular-hi una tasca o nota) |
 | `course_not_found` | 404 | Assignatura inexistent o d'un altre propietari (també en vincular-hi una tasca, nota o grup) |
 | `task_not_found`, `note_not_found` | 404 | Tasca o nota inexistent o d'un altre propietari |
+| `invalid_document`, `invalid_document_id`, `invalid_document_filter`, `invalid_document_update` | 422 | Alta, lectura, filtres o canvis de document invàlids (vegeu [DOCUMENTS](DOCUMENTS.md#errors)) |
+| `document_not_found` | 404 | Document (o versió) inexistent o d'un altre propietari |
+| `document_version_conflict` | 409 | `expected_version` no coincideix amb la versió actual |
 | `idempotency_conflict` | 409 | Mateixa clau amb contingut diferent |
 | `telegram_failed` | 502 | Telegram no ha acceptat el missatge |
 | `telegram_not_configured` | 503 | Falten `TELEGRAM_BOT_TOKEN` o `TELEGRAM_CHAT_ID` vàlids |
 | `invalid_gym_sync`, `invalid_gym_changes`, `invalid_gym_filter` | 422 | Cos de sincronització, paràmetres de `changes` o filtres de les lectures del gimnàs invàlids |
 | `invalid_cursor` | 422 | Cursor de `changes` mal format, d'una altra base de dades o d'una versió antiga: tornar a començar sense cursor |
-| `insufficient_scope` | 403 | Token limitat a l'app (`gym`) a una ruta que no és `/api/v1/gym/*` |
+| `insufficient_scope` | 403 | Token limitat a l'app (`gym`) a una ruta que no és `/api/v1/gym/*` (documents i `/mcp` inclosos) |
 | `invalid_garmin_input` | 422 | Data impossible o mal formada, rang invertit o de més de 28 dies, `limit` fora d'1–50, id no numèric |
 | `garmin_activity_not_found` | 404 | Garmin no té aquesta activitat |
 | `garmin_rate_limited` | 429 | Garmin ha respost 429; no reintentar en bucle |

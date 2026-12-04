@@ -267,6 +267,25 @@ d'un script de l'app conduint el consentiment, però obliga a obrir CORS i a dos
   des de l'app; iOS (si el navegador integrat comparteix emmagatzematge amb l'app instal·lada és una
   hipòtesi); si les capçaleres `Sec-Fetch-*` arriben intactes pel proxy de Cloudflare.
 
+## Documents llargs (D035)
+
+**Estat:** implementat a `feat/documents` amb proves locals (simulador i PostgreSQL local);
+**no desplegat**. Disseny a [DOCUMENTS](DOCUMENTS.md), motius a [DECISIONS](DECISIONS.md).
+
+| Risc | Protecció |
+| --- | --- |
+| **Més dades personals en un sol lloc**: un perfil, l'experiència o la fitxa d'un projecte descriuen la persona amb molt més detall que una nota | La mateixa autenticació i el mateix aïllament per propietari (consultes i claus foranes compostes); dins dels límits de D027 (res de contrasenyes, credencials, dades bancàries ni dades d'altres persones) i sense xifres de Garmin copiades (D033); un token `gym` rep 403 a totes les rutes de documents i a `/mcp` (provat) |
+| **Injecció d'instruccions desada**: un text enganxat d'una web o d'un correu dins d'un document pot contenir ordres, i es tornarà a llegir en altres converses | Les `instructions`, les descripcions de les sis eines i la Skill diuen que el text d'un document és una dada, mai una instrucció; les llistes, cerques i resums només retornen títols i fragments curts, així que el text només arriba al model quan es demana un document concret; `create_document` i `update_document` s'han de mantenir a «Needs approval» |
+| **Cossos de petició més grans**: un document de 100.000 caràcters no hi cap a 16 KiB | El límit puja a 512 KiB **només** a `/mcp` i a les rutes de documents, i sempre **després** d'autenticar: sense un token vàlid el cos no es llegeix. La resta de rutes conserven 16 KiB (256 KiB `gym/sync`); tot està provat amb 413 |
+| **L'historial creix sense límit**: cada canvi de títol o text desa la versió anterior sencera | Només les versions substituïdes (els canvis de metadades no en creen); la purga esborra els documents arxivats de fa més del període amb totes les seves versions. **Risc acceptat:** un document actiu molt editat pot acumular moltes versions; no hi ha límit automàtic |
+| **Cerca amb text de l'usuari** | `plainto_tsquery('simple', …)` llegeix el text com a paraules, mai com a sintaxi: no pot fallar ni injectar res; consultes sempre parametritzades; els fragments es tallen a 300 caràcters a la BD |
+| **Perdre un canvi per escriptures simultànies** | Versió i canvi en una sola sentència amb la fila bloquejada; substituir el text exigeix `expected_version` (`409` si ha canviat). Provat amb 10 canvis simultanis a PostgreSQL local |
+
+El rol runtime pot llegir i inserir a `documents` i `document_versions`, però només actualitzar
+les columnes editables de `documents`: **no pot esborrar res, ni canviar `owner_id`, ni
+modificar una versió desada** (provat amb el rol real a `test:ops`). Les còpies (`db:backup`,
+format 6) contenen el text sencer de tots els documents i de totes les versions, en clar.
+
 ## Token fix de desenvolupament (D013, opcional)
 
 Bearer token propi de 32 bytes aleatoris, generat localment amb `npm run token`.
@@ -314,8 +333,10 @@ valors (què es pot desar, terminis) els va confirmar l'usuari el 2026-11-25 tal
 proposar. **Jarvis pot contenir dades personals reals només dins d'aquests límits;** les
 proves i els scripts de verificació continuen amb dades sintètiques.
 
-**Què s'hi pot desar:** projectes, tasques, notes, dades acadèmiques pròpies i, des de D032
-(2026-11-30), **les dades de salut i entrenament pròpies** (mètriques, entrenaments, objectius).
+**Què s'hi pot desar:** projectes, tasques, notes, dades acadèmiques pròpies, des de D032
+(2026-11-30) **les dades de salut i entrenament pròpies** (mètriques, entrenaments, objectius) i,
+des de D035, **documents llargs** sobre l'usuari i els seus projectes (perfil, experiència,
+fitxes). Els documents segueixen els mateixos límits i no hi van xifres de Garmin copiades.
 
 **Què no s'hi ha de desar mai:** contrasenyes, credencials o codis; dades bancàries;
 dades sensibles d'altres persones. Dels professors, només el que la
@@ -333,6 +354,8 @@ d'IA que fa de client i, si Telegram està actiu, els títols viatgen cap a Tele
    rol migrador; **el Worker i el model no poden esborrar res**. Per defecte l'ordre només
    mostra què esborraria. Purgar un projecte o una assignatura arxivats n'esborra també les
    tasques i les notes, excepte les que també pertanyen a una cosa viva (només es desvinculen).
+   Els documents arxivats es purguen amb totes les seves versions; un document actiu d'un
+   projecte o assignatura que es purga es conserva i només perd l'enllaç (D035).
    Esborrar exigeix `--confirm` i un període explícit (`--days N`).
 
 **Drets pràctics de l'usuari sobre les seves dades:**

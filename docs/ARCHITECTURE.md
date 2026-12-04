@@ -22,9 +22,13 @@ l'estructura, no certifica desplegament.
   `src/gym-repository.js`, rutes `/api/v1/gym/*`), les migracions 006 i 007, els tokens
   limitats a l'app i tres eines d'entrenador (26 eines en total). Document principal:
   [GYM_APP](GYM_APP.md).
+- **Implementat a `feat/documents` amb proves locals, NO desplegat (D035):** documents llargs en
+  Markdown amb historial de versions (`src/documents.js`, migració 008, rutes
+  `/api/v1/documents`, sis eines: 32 en total). Document principal: [DOCUMENTS](DOCUMENTS.md).
 - **Pendent:** que els clients Claude reals provin la resta d'eines; Telegram no està
-  configurat. Des de D030, calendari, correu i documents es fan amb els connectors de Claude,
-  no amb integracions al backend.
+  configurat. Des de D030, calendari, correu i els fitxers que ja viuen a Drive o Notion es fan
+  amb els connectors de Claude, no amb integracions al backend (D035 hi afegeix els documents
+  propis de Jarvis, desats a Neon).
 
 ```mermaid
 flowchart TD
@@ -35,7 +39,7 @@ flowchart TD
     OAuth -. identitat .-> GitHub[GitHub: proveïdor d'identitat extern]
     API --> Auth[Autenticació: access token OAuth o token fix opcional]
     MCP --> Auth
-    Auth --> Services[Serveis compartits: projectes, tasques, notes, assignatures, resum, exportació]
+    Auth --> Services[Serveis compartits: projectes, tasques, notes, assignatures, documents, resum, exportació]
     Cron[Cron Trigger de Cloudflare: 4 cops cada matí] --> Scheduled[Resum programat: scheduled → src/telegram.js]
     Scheduled --> Services
     Services -. enviament a demanda .-> Telegram[Telegram Bot API: servei extern]
@@ -67,21 +71,25 @@ configurats. Garmin (D033) només es **llegeix**, quan Claude ho demana, i el re
 - `src/index.js`: límits d'entrada, comprovació d'origen/HTTPS i adaptador HTTP.
   Encamina les rutes OAuth abans de l'autenticació, afegeix `WWW-Authenticate` als 401,
   crea el repository només al primer ús (una petició rebutjada abans no obre BD), envia
-  `/mcp` a `mcp.js` i la resta a `api.js`. També exporta `scheduled`, que crida el cron.
+  `/mcp` a `mcp.js` i la resta a `api.js`. També exporta `scheduled`, que crida el cron. El
+  límit de cos és de 16 KiB, excepte `gym/sync` (256 KiB) i `/mcp` i les rutes de documents
+  (512 KiB, D035), sempre després d'autenticar.
 - `src/api.js`: adaptador HTTP de les rutes `/api/v1/…` cap als serveis.
-- `src/mcp.js`: servidor i transport oficial; registre de les 26 eines sobre els mateixos serveis
+- `src/mcp.js`: servidor i transport oficial; registre de les 32 eines sobre els mateixos serveis
   (13 de D023–D026, 6 de D027–D028 i 4 de Garmin de D033, desplegades; 3 d'entrenament del
-  gimnàs de D034, no desplegades). Des de D031 envia les
+  gimnàs de D034; 6 de documents de D035, no desplegades). Des de D031 envia les
   `instructions` de `src/guide.js` en connectar i cada descripció comença pel seu disparador
   («Use when…»).
 - `src/guide.js` (D031): el text que diu al model quan llegir i quan desar a Jarvis. Es repeteix
   a `skill/` (Skill de Claude). És orientació, no una frontera de seguretat.
 - `src/services.js`: munta tots els serveis sobre un sol repository i afegeix la vista
   conjunta d'un projecte (`overview`: estat actual, últimes 5 entrades de registre, tasques
-  obertes i notes) i l'**exportació** (`exportData`): tot el que Jarvis
+  obertes, notes i metadades dels documents) i l'**exportació** (`exportData`): tot el que Jarvis
   guarda del propietari, inclosos arxivats i inactius, en la mateixa forma pública.
 - `src/validation.js`: regles d'entrada compartides (UUID, prioritat, `limit`, dates de
   calendari) i càlcul de la data i l'hora de Madrid.
+- `src/documents.js` (D035): schemas, servei i vista (només metadades) dels documents; la lectura
+  per trams i el motiu d'un canvi refusat. El SQL és a `src/domain-repository.js`.
 - `src/projects.js`, `src/tasks.js`, `src/notes.js`, `src/courses.js`: schemas estrictes,
   validació, empremta d'idempotència i resposta pública de cada entitat. `courses.js`
   inclou els grups d'una assignatura i la seva vista conjunta (`overview`).
@@ -174,6 +182,36 @@ $propietari` dins el `WITH` i després només insereix la tasca si aquest pas ha
 projecte. Si el projecte no existeix o és d'un altre propietari, no s'insereix res i el
 servei respon `project_not_found`. Mai queda una tasca sense activitat registrada ni
 una activitat sense tasca.
+
+### Documents: versió i canvi en una sola sentència (D035)
+
+Canviar un document ha de fer dues coses alhora: desar la versió que se substitueix a
+`document_versions` i actualitzar `documents`. Si dues converses de Claude el canvien a la vegada,
+no es pot perdre cap canvi. `UPDATE_DOCUMENT` (`src/domain-repository.js`) ho fa en **una sola
+sentència** amb CTE:
+
+1. `current` llegeix el document amb `SELECT … FOR UPDATE`, que **bloqueja la fila**. Un segon
+   canvi del mateix document s'espera fins que el primer acaba i aleshores llegeix la fila tal com
+   l'ha deixada el primer (és com funciona `READ COMMITTED` a PostgreSQL).
+2. `proposed` calcula el títol i el text nous (substituir, afegir o restaurar) i només continua si
+   `expected_version` coincideix amb la versió que acaba de llegir.
+3. `checked` comprova que el resultat és vàlid (mida, perfil sense enllaços, enllaços del mateix
+   propietari).
+4. `saved` insereix la versió antiga i `updated` actualitza el document; `touched` marca
+   l'activitat del projecte.
+
+Exemple: dues peticions «substitueix el text» amb `expected_version: 3` arriben juntes. La primera
+bloqueja la fila, desa la versió 3 i deixa el document a la 4. La segona, en llegir, ja veu la 4:
+no coincideix, no escriu res, i el servei respon `409 document_version_conflict`. Dues peticions
+«afegeix al final» (sense `expected_version`) s'apliquen una darrere l'altra i el text acaba amb
+les dues. Quan la sentència no retorna cap fila, el servei torna a llegir per saber el motiu
+(inexistent, versió, projecte o assignatura d'un altre propietari, o resultat invàlid). Provat amb
+10 substitucions i 10 afegits simultanis a PostgreSQL local (`tests/postgres.test.js`).
+
+Les llistes, la cerca i els resums seleccionen només metadades (`char_length(content)` en lloc del
+text) i la lectura talla el tram a la BD (`substr`), de manera que el text sencer no viatja si no
+cal. La cerca fa servir `plainto_tsquery('simple', …)`: el text de l'usuari són paraules unides per
+«i», mai sintaxi, i per això no pot fallar ni canviar la consulta.
 
 ### Aïllament per propietari, dues vegades
 

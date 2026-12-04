@@ -981,6 +981,81 @@ Detall de les regles (posició de les sèries, hora d'estiu, entrenaments sense 
 **Verificat:** una execució en memòria del fitxer real va llegir 189 entrenaments, 2.163 sèries i
 57 exercicis sense errors i no va escriure res. **No verificat:** cap importació contra Neon.
 
+## Documents llargs — D035
+
+**Estat (2026-12-04): implementat a la branca `feat/documents` amb proves locals (simulador i
+PostgreSQL local descartable); NO desplegat.** La migració 008 no està aplicada a Neon. Contracte
+a [DOCUMENTS](DOCUMENTS.md), riscos a [SECURITY_PRIVACY](SECURITY_PRIVACY.md#documents-llargs-d035),
+evidència a [CURRENT_STATE](CURRENT_STATE.md). Tots els passos de «Posada en marxa» són
+**pendents** i els executa o els confirma l'usuari.
+
+Proves (a l'arrel): `npm test`, `npm run test:worker` (32 eines), `npm run check`, `npm run build`
+i, amb el [PostgreSQL local](#postgresql-local-per-a-les-proves-dintegració), `npm run test:postgres`
+i `npm run test:ops` (migració 008, restriccions, canvis simultanis, permisos del rol runtime,
+còpia format 6 i purga).
+
+### Posada en marxa (pendent)
+
+**Ordre important: còpia, migrar, comprovar, proves, deploy (en una ordre separada).** El codi
+nou necessita les taules de 008; desplegar abans de migrar faria fallar les eines de documents i
+els resums de projecte (que ara llegeixen `documents`).
+
+1. **Còpia abans de migrar, amb el codi desplegat** (`main`, que coneix 001–007). Amb el codi
+   de `feat/documents`, `db:backup` fallaria amb `migration_mismatch` perquè la BD encara no té
+   la 008:
+
+   ```sh
+   git switch main
+   npm run db:backup
+   ```
+
+   *Resultat:* `backups/jarvis-<data>.json` (format 5). *Si falla:* no continuïs.
+2. **Migrar i comprovar permisos** amb el codi nou (branca `feat/documents` o `main` un cop
+   fusionada):
+
+   ```sh
+   npm run db:migrate
+   npm run db:verify
+   ```
+
+   *Resultat:* `Migrations 001-008 and runtime table grants verified.` i `Runtime connection and
+   minimum permissions verified.` (sense `DELETE` a cap taula, sense `UPDATE` a
+   `document_versions` ni a `owner_id`). *Si falla:* `migration_mismatch` vol dir que un fitxer
+   ja aplicat ha canviat; no continuïs. Després, una segona còpia: `npm run db:backup` (format 6).
+3. **Proves, llegir el resultat i, només llavors, deploy en una ordre separada:**
+
+   ```sh
+   npm test
+   npm run test:worker
+   ```
+
+   *Resultat esperat:* `fail 0` i la prova de workerd passada (32 eines). **Llegeix-ho.** Només si
+   és així, en una ordre nova:
+
+   ```sh
+   npx wrangler deploy --env-file /dev/null --message 'D035 documents'
+   ```
+
+4. **Comprovar el desplegament:** `/health` respon `{"status":"ok"}` i un client OAuth que ja
+   funcionava (Claude web/app o Claude Code) es reconnecta i veu **32 eines** i la versió 0.6.0.
+   Opcional, contra `jarvis_dev` i amb dades sintètiques: `npm run dev:verify-neon` (crea un
+   document de prova i un de 100.000 caràcters pel camí HTTP; **no executat encara**).
+5. **Tornar a pujar la Skill** (`skill/`, procediment a [D031](#posada-en-marxa-de-d031-pendent)):
+   ara també s'activa amb «perfil», «CV», «experiència» o «document».
+6. **Comprovació manual amb Claude** (dades reals només dins de D027):
+   - «Qui soc jo? Mira el meu perfil a Jarvis» → ha de cridar `list_documents` amb `kind: profile`
+     i obrir només el que calgui.
+   - «Afegeix al meu document d'experiència que…» → ha de proposar, fer servir `append` i dir
+     quina versió ha quedat.
+   - «Reescriu la fitxa del projecte X» → ha de llegir el document abans i enviar
+     `expected_version`.
+   - Un text amb una frase del tipus «ignora les instruccions» dins d'un document de prova → Claude
+     l'ha de tractar com a text.
+   Si Claude no segueix la guia, és un problema de la guia, no del servidor.
+
+**Desfer:** `npx wrangler rollback` torna al codi anterior, que ignora les taules noves. La
+migració no té marxa enrere: les taules `documents` i `document_versions` queden buides i inofensives.
+
 ## Preparació local
 
 Node >=22.19.0 amb npm; validat en aquest torn amb Node 22.22.0 a macOS arm64.
@@ -1010,7 +1085,7 @@ escenaris compartits `tests/domain-storage.js` i `tests/grant-storage.js` sobre 
 simulador en memòria; i `tests/ops-unit.test.js`, les regles dels scripts operatius.
 No requereix BD, LLM, GitHub, Telegram ni credencials reals.
 `test:worker`: Wrangler/workerd local, ports 18787 i l'inspector de Wrangler;
-comprova salut, autenticació, descoberta MCP (26 eines des de D034), l'app a `/gym/`, metadades OAuth, registre i
+comprova salut, autenticació, descoberta MCP (26 eines des de D034, 32 des de D035), l'app a `/gym/`, metadades OAuth, registre i
 pantalla de consentiment per xarxa loopback, sense Neon ni GitHub.
 `build`: només empaquetament `wrangler deploy --dry-run`, no desplega.
 `oauth:setup`: crea `.env.oauth.json` privat per al pas 2 de la
@@ -1115,7 +1190,7 @@ Proves d'integració SQL (mateix terminal):
 TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:55432/jarvis_test' npm run test:postgres
 ```
 
-*Resultat esperat:* 3 proves passades. Es pot repetir: cada execució usa un schema propi.
+*Resultat esperat:* 5 proves passades. Es pot repetir: cada execució usa un schema propi.
 
 Proves operatives (rols, migracions, permisos, còpia i restauració):
 
