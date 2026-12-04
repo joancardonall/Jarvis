@@ -991,7 +991,7 @@ Detall de les regles (posició de les sèries, hora d'estiu, entrenaments sense 
 
 ## Documents llargs — D035
 
-**Estat (2026-12-04): implementat a la branca `feat/documents` amb proves locals (simulador i
+**Estat (2026-12-04): implementat i fusionat a `main`, amb proves locals (simulador i
 PostgreSQL local descartable); NO desplegat.** La migració 008 no està aplicada a Neon. Contracte
 a [DOCUMENTS](DOCUMENTS.md), riscos a [SECURITY_PRIVACY](SECURITY_PRIVACY.md#documents-llargs-d035),
 evidència a [CURRENT_STATE](CURRENT_STATE.md). Tots els passos de «Posada en marxa» són

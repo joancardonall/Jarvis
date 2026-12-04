@@ -1,6 +1,6 @@
 # Estat actual
 
-Actualitzat: 2026-12-02. Document principal d'estat executable i evidència.
+Actualitzat: 2026-12-04. Document principal d'estat executable i evidència.
 Visió a [PRODUCT_VISION](PRODUCT_VISION.md), motius a [DECISIONS](DECISIONS.md).
 
 ## Aprovat
@@ -20,6 +20,9 @@ connexió amb Claude Code, ara disponible; només dades fictícies i pla Free.
 
 ## Resum en una frase
 
+**Implementat i fusionat a main el 2026-12-04, NO migrat ni desplegat (D035):** documents llargs
+en Markdown dins de Jarvis (6 eines noves, 32 al codi; el Worker publicat en continua tenint 26).
+**No s'ha de desplegar `main` sense aplicar abans la migració 008**; vegeu la secció de D035.
 **Desplegat el 2026-12-02, prova a l'iPhone pendent (D034):** app de gimnàs (`/gym/`),
 sincronització, tokens limitats, tres eines d'entrenador (26 eines en total) i historial de Hevy
 importat (189 entrenaments); vegeu la secció «App de gimnàs (D034)» d'aquest document.
@@ -35,6 +38,60 @@ i gestió de connexions (D027–D028). La política de dades (D027) està aprova
 2026-11-25: dades reals només dins dels seus límits.
 **Dades a Neon (comprovat el 2026-12-02):** només files de prova; encara no hi ha cap dada
 personal real (vegeu [Inventari de Neon](#inventari-de-neon--2026-12-02)).
+
+## Documents llargs (D035) — implementat i verificat en local; migració 008 i desplegament pendents
+
+Aprovat per l'usuari el 2026-12-04 («aprovat, implementa-ho… fes push i merge»). Branca
+`feat/documents`, fusionada a main. Contracte a [DOCUMENTS](DOCUMENTS.md), decisió a
+[DECISIONS](DECISIONS.md) (D035, excepció acotada a D030).
+
+**Implementat:**
+- Migració `008_documents.sql`: taules `documents` (Markdown fins a 100.000 caràcters; tipus
+  `profile`, `reference`, `note`; enllaç opcional a un projecte o assignatura; etiquetes) i
+  `document_versions` (historial: cada canvi de títol o text desa abans la versió anterior).
+- Sis eines MCP i rutes HTTP: llistar, llegir per trams, cercar, crear, modificar (substituir amb
+  `expected_version`, afegir al final, restaurar una versió) i llistar versions. Els resums de
+  projecte i d'assignatura inclouen la llista de documents (només metadades).
+- Cerca amb l'índex de text de PostgreSQL sobre una columna precalculada (sense IA).
+- Límits: 1.000 documents per usuari i 500 versions desades per document; la purga del
+  desenvolupador retalla versions antigues. Límit de cos d'1 MiB només a `/mcp` i a les rutes de
+  documents, després d'autenticar.
+- Còpia format 6 (els formats 2–5 continuen sent restaurables), `db:verify` ampliat, regles per a
+  Claude als tres llocs (guia, descripcions, Skill), versió 0.6.0.
+
+**Revisions independents (2026-12-04):** cap troballa crítica ni alta; el canvi atòmic es va
+comprovar amb sessions simultànies reals a PostgreSQL (cap pèrdua). Corregit amb proves: la cerca
+recalculava el text sencer a cada fila (36 s amb 2.000 documents grans) i no trobava paraules
+dins de rutes, URL o dates; l'historial creixia sense límit i podia trencar la còpia; títols amb
+caràcters invisibles; un cas rar de restauració amb canvis simultanis; els documents ja no
+figuren entre el que «guanya» a la memòria del xat i no s'hi copien textos crus de correus o webs.
+
+**Verificat en local (2026-12-04, Node 26, PostgreSQL 17 local i descartable; execucions de
+l'agent orquestrador, no només del subagent):**
+
+| Ordre | Resultat |
+| --- | --- |
+| `npm test` | 179/179 |
+| `npm run test:postgres` | 5/5 (migració 008 sobre dades existents, restriccions, cerca, canvis simultanis, límits) |
+| `npm run test:ops` | 1/1 (rol runtime real, permisos negatius, còpia format 6 i restauració, purga) |
+| `npm run test:worker` | 1/1 en workerd, 32 eines |
+| `npm run check`, `npm run build` | Correctes |
+
+**Fet a Neon:** només una còpia de seguretat prèvia amb el codi desplegat
+(`backups/jarvis-2026-12-04T09-41-08-566Z.json`, format 5).
+
+**No fet ni verificat:**
+- **Migració 008 a Neon i desplegament.** L'agent va intentar migrar i el sistema de permisos ho
+  va bloquejar (acció sobre la base de dades real sense una ordre explícita de l'usuari). El Worker
+  publicat continua sent el de D034 (26 eines) i funciona igual que abans.
+- El driver HTTP de Neon amb les consultes noves i `dev:verify-neon` ampliat (no executat).
+- Si `MÚSICA` troba `música` a Neon (depèn de la configuració regional de la BD).
+- El comportament de Claude amb les regles noves; la Skill nova no està pujada.
+
+**Avís:** `main` ja conté el codi de D035. **Desplegar `main` sense la migració 008 trencaria els
+resums de projecte i les eines de documents.** Ordre obligatori, a
+[DEVELOPMENT](DEVELOPMENT.md#documents-llargs--d035): còpia, `db:migrate`, `db:verify`, proves,
+deploy en una ordre separada, Skill.
 
 ## Prioritat de producte (indicada per l'usuari el 2026-12-02)
 

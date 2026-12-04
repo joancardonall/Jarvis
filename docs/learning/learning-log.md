@@ -487,3 +487,36 @@ de Cloudflare, temps de CPU del Worker. La segona revisió dels canvis d'autenti
 3. Per què la purga mesura l'antiguitat amb `received_at` en lloc de `updated_at`?
 
 Cap concepte es marca com a après sense confirmació de l'usuari.
+
+## Documents llargs dins de Jarvis (D035) — 2026-12-04
+
+**Què s'ha construït:** documents en Markdown a Neon, amb historial de versions, cerca i sis
+eines per a Claude. Detall a [DOCUMENTS](../DOCUMENTS.md). Implementat i provat en local; sense
+migrar ni desplegar.
+
+**Conceptes nous (pendents de confirmar):**
+- **Llegir només el necessari:** les llistes i els resums donen títols; el text es demana document
+  a document i per trams, perquè el context d'una conversa és limitat.
+- **Historial de versions:** abans de canviar un text se'n desa la còpia anterior; restaurar crea
+  una versió nova, no reescriu la història.
+- **Bloqueig optimista (`expected_version`):** qui substitueix un text diu quina versió havia
+  llegit; si mentrestant ha canviat, es rebutja en lloc de trepitjar-lo.
+- **Operació atòmica:** desar la versió antiga i aplicar el canvi passen en una sola sentència
+  SQL; o passen les dues coses o cap.
+- **Cerca de text amb índex:** PostgreSQL guarda per a cada document la llista de paraules
+  (columna calculada) i un índex; cercar no rellegeix tot el text.
+- **Migració abans que el codi:** el codi nou necessita taules noves; si es desplega abans de
+  migrar, falla. Per això l'ordre és còpia, migrar, verificar, desplegar.
+- **Límits de creixement:** qualsevol cosa que pugui créixer sola (versions) necessita un sostre i
+  una manera de buidar-la.
+
+**Verificat realment:** vegeu [CURRENT_STATE](../CURRENT_STATE.md). **No verificat:** res a Neon
+ni al Worker publicat.
+
+**Preguntes de comprensió:**
+1. Per què el resum d'un projecte retorna només els títols dels documents i no el text?
+2. Què passaria si dues converses substituïssin alhora el mateix document sense `expected_version`?
+3. Per què no es pot desplegar `main` abans d'aplicar la migració 008?
+
+Cap concepte es marca com a après sense confirmació de l'usuari.
+
