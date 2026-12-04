@@ -204,8 +204,8 @@ ni d'usuaris.
 
 ## Entrenaments de gimnàs: `gym_*` (006–007, D034)
 
-**Estat:** implementades a `migrations/006_gym.sql` i `007_gym_sync_epoch.sql`; **no aplicades a
-Neon**. Disseny i contracte a [GYM_APP](GYM_APP.md); els fitxers de migració porten els comentaris
+**Estat:** implementades a `migrations/006_gym.sql` i `007_gym_sync_epoch.sql`; **aplicades a
+Neon el 2026-12-02** (`db:migrate` i `db:verify`, vegeu [CURRENT_STATE](CURRENT_STATE.md)). Disseny i contracte a [GYM_APP](GYM_APP.md); els fitxers de migració porten els comentaris
 detallats. Els identificadors són **UUID generats pel mòbil** (`crypto.randomUUID()`): fan de
 clau d'idempotència de la sincronització, així que enviar dues vegades el mateix element no pot
 crear duplicats. Pesos en kg i instants en UTC. Totes les taules porten `owner_id` i claus
@@ -249,7 +249,7 @@ els comentaris detallats.
 
 | Taula | Camps principals |
 | --- | --- |
-| `documents` | `project_id` **o** `course_id` (com a màxim un; cap si `kind` és `profile`), `kind` (`profile`, `reference`, `note`), `title` (1–200, una línia), `content` (Markdown, 0–100.000 caràcters), `tags` (fins a 10; `a-z`, xifres i guions, 1–40), `status` (`active`/`archived`), `version` (≥ 1), `created_at`, `updated_at` (qualsevol canvi), `content_updated_at` (quan es va desar la versió actual), clau d'idempotència i empremta |
+| `documents` | `project_id` **o** `course_id` (com a màxim un; cap si `kind` és `profile`), `kind` (`profile`, `reference`, `note`), `title` (1–200 caràcters, una línia: sense caràcters de control, U+2028/U+2029 ni controls bidireccionals), `content` (Markdown, 0–100.000 caràcters), `tags` (fins a 10; `a-z`, xifres i guions, 1–40), `status` (`active`/`archived`), `version` (≥ 1), `created_at`, `updated_at` (qualsevol canvi), `content_updated_at` (quan es va desar la versió actual), clau d'idempotència i empremta; `search_vector` (columna generada per PostgreSQL per a la cerca, mai escrita per l'aplicació ni per la còpia) |
 | `document_versions` | `document_id`, `owner_id`, `version`, `title`, `content`, `created_at` (quan es va desar aquella versió); clau primària `(document_id, version)` |
 
 Cada canvi de títol o de text desa la versió anterior a `document_versions` i suma 1 a
@@ -260,8 +260,14 @@ com `char_length` de PostgreSQL (un emoji compta 1). La BD comprova amb `CHECK` 
 tipus, estat, mides, format i nombre d'etiquetes, un sol enllaç, perfil sense enllaç i
 `version ≥ 1`; i amb claus foranes compostes que el projecte, l'assignatura i el document d'una
 versió són del mateix propietari. Índexs: `(owner_id, status, updated_at)` per als llistats, per
-projecte i per assignatura, GIN sobre `tags` i GIN de text complet sobre
-`to_tsvector('simple', title || ' ' || content)` per a la cerca.
+projecte i per assignatura, GIN sobre `tags` i GIN sobre `search_vector` per a la cerca.
+`search_vector` = `to_tsvector('simple', …)` del títol i el text després de convertir en espai cada
+caràcter ASCII que no és lletra ni xifra, perquè camins, URL, correus i dates es parteixin en
+paraules ([DOCUMENTS](DOCUMENTS.md#detalls-fixats-en-implementar-2026-12-04)).
+
+**Límits de creixement** (comprovats a l'SQL que escriu): 1.000 documents per usuari i 500
+versions desades per document; la purga retalla les versions antigues
+([DOCUMENTS](DOCUMENTS.md#límits-de-creixement)).
 
 ## Permisos del rol runtime
 
@@ -290,8 +296,8 @@ editables.
 Totes tenen `SELECT` i `INSERT`. Així, ni amb un error de codi el runtime pot canviar
 `owner_id`, `id`, `created_at` o `request_hash` d'una fila, ni el `course_id`, `kind` o
 `label` d'un grup (canviar-los en faria un altre grup). Els permisos de 001–004 estan
-aplicats a Neon (verificat amb `db:verify`); els de 006–007 **no estan aplicats a Neon**, ni els
-de 008 (provats amb PostgreSQL local a `npm run test:ops`). Els
+aplicats a Neon (verificat amb `db:verify`), i els de 006–007 també (2026-12-02); els de 008
+**no estan aplicats a Neon** (provats amb PostgreSQL local a `npm run test:ops`). Els
 permisos negatius (inclosos els del gimnàs) s'han provat amb PostgreSQL local
 (`npm run test:ops`, 1/1 el 2026-12-02).
 
@@ -326,7 +332,7 @@ Què esborra la purga, si el descart té més de N dies:
 | summary_runs | files de dies anteriors al límit |
 | gym_workouts i gym_sets (D034) | entrenaments `discarded`, amb les seves sèries; i les sèries `discarded` d'un entrenament que continua |
 | gym_templates i gym_exercises (D034) | `archived` que cap altra cosa no fa servir (cap entrenament, sèrie o plantilla els referencia); els que encara s'usen es **conserven i l'ordre els informa** |
-| documents i document_versions (D035) | documents `archived`, amb totes les seves versions. Un document **actiu** d'un projecte o assignatura que es purga **no s'esborra**: només perd l'enllaç (`only unlinked`) |
+| documents i document_versions (D035) | documents `archived`, amb totes les seves versions. Un document que no s'esborra (sigui quin sigui el seu estat) i és d'un projecte o assignatura que es purga **es conserva**: només perd l'enllaç (`only unlinked`). A més, les versions desades de fa més de N dies **excepte les 50 més noves** de cada document (`document_versions_trimmed`) |
 
 **Rellotge del gimnàs (D034).** Per als elements del gimnàs l'antiguitat es mesura amb
 `received_at`, l'instant en què **el servidor** va acceptar l'última versió, i mai amb
@@ -375,7 +381,7 @@ de format 3 provada només en local). Procediment a
 `jarvis_migrations`: version (PK), sha256 i applied_at. Només accessible al rol
 migrador, no al runtime. `npm run db:migrate` aplica 001 i les migracions posteriors
 (fins a 008) i registra cada revisió amb el seu checksum atòmicament amb l'esquema.
-No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–005 (comprovat el 2026-12-02); la 006 i la 007 estan implementades i **pendents d'aplicar**. La 008 (documents) està implementada a `feat/documents` i **pendent d'aplicar**.
+No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–007 (la 006 i la 007, el 2026-12-02 amb el desplegament de D034). La 008 (documents) està implementada a `feat/documents` i **pendent d'aplicar**.
 Còpia/restauració a [DEVELOPMENT](DEVELOPMENT.md), decisions D018–D019, D026 i D027.
 
 ## Model conceptual futur (no implementat)

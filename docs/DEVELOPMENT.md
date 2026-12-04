@@ -446,7 +446,14 @@ Esborra exactament això:
 - projectes `archived`, **amb totes les seves tasques i notes** (també les fetes);
 - assignatures `archived`, **amb els seus grups, tasques i notes**;
 - estat operatiu: connexions OAuth revocades, caducades o mai completades, i registres
-  antics de `summary_runs` (el registre del resum diari).
+  antics de `summary_runs` (el registre del resum diari);
+- elements del gimnàs descartats o arxivats que ja no fa servir res (D034);
+- documents `archived`, amb totes les seves versions (D035). Un document que no s'esborra i és
+  d'un projecte o assignatura que es purga només perd l'enllaç, sigui quin sigui el seu estat;
+- **versions antigues dels documents que es conserven** (D035): les desades fa més de N dies,
+  **excepte les 50 més noves** de cada document. És el remei quan Claude rep
+  `document_version_limit` (500 versions). La sortida les compta a part, a la línia
+  `document_versions_trimmed`.
 
 **Excepció que protegeix dades vives:** si una tasca o nota és alhora d'un projecte arxivat i
 d'una assignatura activa (o al revés), no s'esborra: només se li treu l'enllaç amb el que
@@ -850,12 +857,13 @@ i [subdomini Workers](https://developers.cloudflare.com/api/resources/workers/su
 
 ## App de gimnàs — D034
 
-**Estat (2026-12-02): implementada i verificada en local amb dades sintètiques; NO desplegada.**
-Les migracions 006 i 007 no estan aplicades a Neon i no s'ha importat cap dada real. Disseny i
+**Estat: desplegada el 2026-12-02**, amb les migracions 006 i 007 aplicades a Neon (`db:migrate` i
+`db:verify`) i l'historial de Hevy importat; falta provar-la en un iPhone real. Disseny i
 contracte a [GYM_APP](GYM_APP.md); riscos a
 [SECURITY_PRIVACY](SECURITY_PRIVACY.md#app-de-gimnàs-d034); evidència a
-[CURRENT_STATE](CURRENT_STATE.md). Tots els passos de «Posada en marxa» són **pendents** i els
-executa o els confirma l'usuari (publicar, migrar la BD real i importar dades reals no els fa un agent).
+[CURRENT_STATE](CURRENT_STATE.md). Els passos de «Posada en marxa» de sota són el procediment que
+es va seguir; repetir-los (publicar, migrar la BD real, importar dades reals) ho executa o ho
+confirma l'usuari.
 
 ### Compilar, provar i executar en local
 
@@ -991,8 +999,18 @@ evidència a [CURRENT_STATE](CURRENT_STATE.md). Tots els passos de «Posada en m
 
 Proves (a l'arrel): `npm test`, `npm run test:worker` (32 eines), `npm run check`, `npm run build`
 i, amb el [PostgreSQL local](#postgresql-local-per-a-les-proves-dintegració), `npm run test:postgres`
-i `npm run test:ops` (migració 008, restriccions, canvis simultanis, permisos del rol runtime,
-còpia format 6 i purga).
+i `npm run test:ops` (migració 008, restriccions, cerca amb l'índex, canvis simultanis, límits de
+creixement, permisos del rol runtime, còpia format 6, purga i retall de versions).
+
+### Límits de creixement i què fer quan s'arriba (D035)
+
+| Missatge | Què vol dir | Què fer |
+| --- | --- | --- |
+| Claude rep `document_limit_reached` (422) | L'usuari ja té 1.000 documents, arxivats inclosos | Arxivar els que no calguin i, passat el període, `npm run data:purge -- --days N` (previsualitza primer) |
+| Claude rep `document_version_limit` (409) | El document ja té 500 versions desades; les etiquetes, l'estat i els enllaços es poden continuar canviant | `npm run data:purge -- --days N` (previsualitza primer): retalla les versions de fa més de N dies excepte les 50 més noves de cada document |
+| `db:backup` s'atura amb `snapshot_document_limit` o `snapshot_too_large` | La còpia supera els mateixos límits o no cap en un sol fitxer JSON | La mateixa purga i tornar a fer la còpia. No s'escriu cap fitxer a mitges |
+
+Detall a [DOCUMENTS](DOCUMENTS.md#límits-de-creixement).
 
 ### Posada en marxa (pendent)
 
@@ -1019,8 +1037,8 @@ els resums de projecte (que ara llegeixen `documents`).
    ```
 
    *Resultat:* `Migrations 001-008 and runtime table grants verified.` i `Runtime connection and
-   minimum permissions verified.` (sense `DELETE` a cap taula, sense `UPDATE` a
-   `document_versions` ni a `owner_id`). *Si falla:* `migration_mismatch` vol dir que un fitxer
+   minimum permissions verified.` (sense `DELETE` a cap taula, sense `TRUNCATE` a `documents` ni a
+   `document_versions`, sense `UPDATE` a `document_versions` ni a `owner_id`). *Si falla:* `migration_mismatch` vol dir que un fitxer
    ja aplicat ha canviat; no continuïs. Després, una segona còpia: `npm run db:backup` (format 6).
 3. **Proves, llegir el resultat i, només llavors, deploy en una ordre separada:**
 
@@ -1054,7 +1072,10 @@ els resums de projecte (que ara llegeixen `documents`).
    Si Claude no segueix la guia, és un problema de la guia, no del servidor.
 
 **Desfer:** `npx wrangler rollback` torna al codi anterior, que ignora les taules noves. La
-migració no té marxa enrere: les taules `documents` i `document_versions` queden buides i inofensives.
+migració no té marxa enrere: `documents` i `document_versions` es queden a la BD **amb tot el que
+s'hi hagi desat** (el codi anterior no les llegeix ni les toca). Compte: amb el codi anterior
+`db:backup` falla amb `migration_mismatch`, perquè la BD ja té la 008; abans de desfer, fes una
+còpia amb el codi nou (format 6), que sí inclou els documents.
 
 ## Preparació local
 

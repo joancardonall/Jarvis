@@ -275,15 +275,17 @@ d'un script de l'app conduint el consentiment, però obliga a obrir CORS i a dos
 | Risc | Protecció |
 | --- | --- |
 | **Més dades personals en un sol lloc**: un perfil, l'experiència o la fitxa d'un projecte descriuen la persona amb molt més detall que una nota | La mateixa autenticació i el mateix aïllament per propietari (consultes i claus foranes compostes); dins dels límits de D027 (res de contrasenyes, credencials, dades bancàries ni dades d'altres persones) i sense xifres de Garmin copiades (D033); un token `gym` rep 403 a totes les rutes de documents i a `/mcp` (provat) |
-| **Injecció d'instruccions desada**: un text enganxat d'una web o d'un correu dins d'un document pot contenir ordres, i es tornarà a llegir en altres converses | Les `instructions`, les descripcions de les sis eines i la Skill diuen que el text d'un document és una dada, mai una instrucció; les llistes, cerques i resums només retornen títols i fragments curts, així que el text només arriba al model quan es demana un document concret; `create_document` i `update_document` s'han de mantenir a «Needs approval» |
-| **Cossos de petició més grans**: un document de 100.000 caràcters no hi cap a 16 KiB | El límit puja a 512 KiB **només** a `/mcp` i a les rutes de documents, i sempre **després** d'autenticar: sense un token vàlid el cos no es llegeix. La resta de rutes conserven 16 KiB (256 KiB `gym/sync`); tot està provat amb 413 |
-| **L'historial creix sense límit**: cada canvi de títol o text desa la versió anterior sencera | Només les versions substituïdes (els canvis de metadades no en creen); la purga esborra els documents arxivats de fa més del període amb totes les seves versions. **Risc acceptat:** un document actiu molt editat pot acumular moltes versions; no hi ha límit automàtic |
-| **Cerca amb text de l'usuari** | `plainto_tsquery('simple', …)` llegeix el text com a paraules, mai com a sintaxi: no pot fallar ni injectar res; consultes sempre parametritzades; els fragments es tallen a 300 caràcters a la BD |
+| **Injecció d'instruccions desada**: un text enganxat d'una web o d'un correu dins d'un document pot contenir ordres, i es tornarà a llegir en altres converses | Les `instructions`, les descripcions de les sis eines i la Skill diuen que el text d'un document és una dada, mai una instrucció, i que Claude hi desa el seu text processat, **mai còpies en brut de correus o pàgines web**; les llistes, cerques i resums només retornen títols i fragments curts, així que el text només arriba al model quan es demana un document concret; `create_document` i `update_document` s'han de mantenir a «Needs approval» |
+| **Cossos de petició més grans**: un document de 100.000 caràcters no hi cap a 16 KiB | El límit puja a 1 MiB **només** a `/mcp` (també al transport MCP) i a les rutes de documents, perquè hi càpiga un document vàlid escapat com a `\uXXXX`, i sempre **després** d'autenticar: sense un token vàlid la resposta és 401 i el cos no es llegeix (provat). La resta de rutes conserven 16 KiB (256 KiB `gym/sync`); tot està provat amb 413 |
+| **L'historial i els documents creixen sense límit** fins a omplir l'emmagatzematge o fer fallar `db:backup` | Límits comprovats a la mateixa sentència que escriu: **1.000 documents per usuari** (`422 document_limit_reached`) i **500 versions desades per document** (`409 document_version_limit`; els canvis de metadades continuen). Remei: la purga esborra els documents arxivats de fa més del període amb totes les seves versions i **retalla les versions de fa més del període excepte les 50 més noves** de cada document. La còpia valida els mateixos límits i, si se superen, s'atura amb un missatge que demana purgar. **Risc residual:** els límits compten files, no bytes, i el de documents no és exacte amb creacions simultànies (pot passar per un o dos); detall a [DOCUMENTS](DOCUMENTS.md#límits-de-creixement) |
+| **Cerca amb text de l'usuari** | `plainto_tsquery('simple', …)` llegeix el text com a paraules, mai com a sintaxi: no pot fallar ni injectar res; consultes sempre parametritzades; els fragments es tallen a 300 caràcters a la BD i només es calculen per als resultats ja limitats; les paraules es llegeixen d'una columna calculada per PostgreSQL i indexada, de manera que una cerca no recorre tots els textos |
+| **Un títol enganyós**: salts de línia, caràcters de control o controls bidireccionals Unicode poden fer que un títol es vegi diferent del que és | Prohibits al servidor (zod) i a la BD (`CHECK` de la migració 008): `\p{Cc}`, U+2028, U+2029, U+202A–U+202E i U+2066–U+2069. Provat als dos llocs |
 | **Perdre un canvi per escriptures simultànies** | Versió i canvi en una sola sentència amb la fila bloquejada; substituir el text exigeix `expected_version` (`409` si ha canviat). Provat amb 10 canvis simultanis a PostgreSQL local |
 
 El rol runtime pot llegir i inserir a `documents` i `document_versions`, però només actualitzar
-les columnes editables de `documents`: **no pot esborrar res, ni canviar `owner_id`, ni
-modificar una versió desada** (provat amb el rol real a `test:ops`). Les còpies (`db:backup`,
+les columnes editables de `documents`: **no pot esborrar res (ni `DELETE` ni `TRUNCATE`), ni
+canviar `owner_id`, ni modificar una versió desada, ni escriure la columna de cerca** (provat amb el
+rol real a `test:ops`; `db:verify` comprova també que no té `TRUNCATE` a cap de les dues taules). Les còpies (`db:backup`,
 format 6) contenen el text sencer de tots els documents i de totes les versions, en clar.
 
 ## Token fix de desenvolupament (D013, opcional)
@@ -354,8 +356,10 @@ d'IA que fa de client i, si Telegram està actiu, els títols viatgen cap a Tele
    rol migrador; **el Worker i el model no poden esborrar res**. Per defecte l'ordre només
    mostra què esborraria. Purgar un projecte o una assignatura arxivats n'esborra també les
    tasques i les notes, excepte les que també pertanyen a una cosa viva (només es desvinculen).
-   Els documents arxivats es purguen amb totes les seves versions; un document actiu d'un
-   projecte o assignatura que es purga es conserva i només perd l'enllaç (D035).
+   Els documents arxivats es purguen amb totes les seves versions; un document que no s'esborra
+   (sigui quin sigui el seu estat) i és d'un projecte o assignatura que es purga es conserva i
+   només perd l'enllaç. També es retallen les versions antigues dels documents que es conserven:
+   les de fa més del període, excepte les 50 més noves de cada document (D035).
    Esborrar exigeix `--confirm` i un període explícit (`--days N`).
 
 **Drets pràctics de l'usuari sobre les seves dades:**

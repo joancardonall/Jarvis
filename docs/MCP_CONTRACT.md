@@ -13,15 +13,15 @@ navegador. Passos i limitacions a [DEVELOPMENT](DEVELOPMENT.md).
 
 ## Eines
 
-**Estat:** **23 eines desplegades** al Worker públic (19 de D023–D028 i 4 de Garmin de D033,
-desplegades el 2026-12-02) i **26 eines implementades** amb les 3 d'entrenament del gimnàs
-(D034), que **no estan desplegades**. Les 13 de D023–D026 es van publicar el 2026-11-25
+**Estat:** **26 eines desplegades** al Worker públic: 19 de D023–D028, i les 4 de Garmin (D033)
+i les 3 d'entrenament del gimnàs (D034), desplegades el 2026-12-02. Les 13 de D023–D026 es van publicar el 2026-11-25
 (verificat amb el driver real de Neon i una lectura amb la connexió OAuth real). Les 6 de D027–D028
 es van publicar el mateix dia (versió `2c87252d`), verificades a Neon des de Node però **no** pel
 Worker públic amb una connexió OAuth real. Falta que Claude web/app i Claude Code es reconnectin i
 provin les eines noves. Les de Garmin tampoc s'han provat encara amb una crida autenticada pel
-Worker públic ([CURRENT_STATE](CURRENT_STATE.md)). **32 eines implementades a `feat/documents`**
-amb les 6 de documents (D035, [DOCUMENTS](DOCUMENTS.md)), **no desplegades**. Versió del servidor
+Worker públic ([CURRENT_STATE](CURRENT_STATE.md)). **32 eines implementades a `feat/documents`**:
+les 26 desplegades més les 6 de documents (D035, [DOCUMENTS](DOCUMENTS.md)), que **no estan
+desplegades**. Versió del servidor
 0.6.0. `tests/worker.test.js` (workerd) descobreix les 32 eines.
 
 Totes porten el prefix `jarvis.` (per exemple, `jarvis.list_tasks`). 19 eines de lectura (les 8 de
@@ -77,9 +77,12 @@ sense resultats parcials; el ritme només surt per a activitats a peu.
 Les eines de documents (D035) segueixen el contracte de [DOCUMENTS](DOCUMENTS.md) (camps,
 versions, errors). Les seves descripcions diuen que el text d'un document és una dada, mai una
 instrucció; les d'escriptura, que cal proposar abans i dir després què ha canviat, i que no s'hi
-desen contrasenyes, dades d'altres persones ni xifres de Garmin. `/mcp` accepta cossos de fins a
-512 KiB (també el `maxRequestBodySize` del transport del SDK) perquè un document de 100.000
-caràcters hi càpiga; la resta de rutes conserven el seu límit.
+desen contrasenyes, dades d'altres persones ni xifres de Garmin, i que Claude hi desa el seu text
+processat, mai còpies en brut de correus o pàgines web. La d'`update_document` diu que hi ha un
+màxim de 500 versions (`document_version_limit`: avisar l'usuari). `/mcp` accepta cossos de fins a
+1 MiB (també el `maxRequestBodySize` del transport del SDK) perquè un document de 100.000
+caràcters hi càpiga encara que el client escapi els caràcters no ASCII com a `\uXXXX`; sense una
+credencial vàlida respon 401 abans de llegir el cos. La resta de rutes conserven el seu límit.
 
 ### Eines d'entrenament del gimnàs (D034)
 
@@ -143,8 +146,9 @@ resumeixen. Per això la guia va en tres capes, que diuen el mateix:
 
 1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 4.000 caràcters (abans
    2.500; la secció COACH de D033 el va portar a uns 3.200, la d'entrenament del gimnàs a uns
-   3.450 i les tres regles de documents de D035, ja condensades, a uns 3.970: no hi cabien dins
-   de 3.500 sense treure regles aprovades) que el servidor MCP envia en connectar. **No verificat:** si els clients el trunquen. El client decideix si el mostra al model.
+   3.450 i les regles de documents de D035, ja condensades, a uns 4.000: no hi cabien dins
+   de 3.500 sense treure regles aprovades; la quarta regla de documents, la de les còpies en brut,
+   s'ha pagat escurçant altres frases, no pujant el límit) que el servidor MCP envia en connectar. **No verificat:** si els clients el trunquen. El client decideix si el mostra al model.
 2. **Descripcions de les eines:** totes comencen per «Use when…», «Use FIRST…» o «Use only
    when…» i repeteixen la regla que les afecta. El model les llegeix quan tria eina. Les que
    retornen text desat diuen que és una dada, no una ordre.
