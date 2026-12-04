@@ -31,6 +31,10 @@ des del 2026-11-25 i fusionades a main el mateix dia: migració 004 aplicada a N
 publicat amb 19 eines. La política de dades està **aprovada** (2026-11-25): dades reals només
 dins dels límits de D027. **Pendent:** provar la resta d'eines noves des dels clients reals.
 
+**Documents llargs dins de Jarvis (D035, [DOCUMENTS](DOCUMENTS.md)):** implementats, verificats
+en local i fusionats a main el 2026-12-04; **pendent** aplicar la migració 008, desplegar, pujar
+la Skill i provar-ho amb Claude.
+
 Ordre dels increments que queden (prioritat indicada per l'usuari el 2026-12-02: la primera
 funcionalitat d'ús real és l'**entrenador personal**):
 
@@ -121,7 +125,8 @@ Estat executable i verificacions a [CURRENT_STATE.md](CURRENT_STATE.md).
 
 ## Fase 5 — Garmin i ampliacions
 
-- Gmail i documents: amb els connectors de Claude, no al backend (D030).
+- Gmail i els fitxers que ja viuen a Drive o Notion: amb els connectors de Claude (D030). Els
+  documents personals llargs es desen a Jarvis (D035).
 - Garmin: **fet** amb la Personal API oficial en directe (D033); una còpia a Neon només si la
   consulta en directe no n'hi ha prou.
 
