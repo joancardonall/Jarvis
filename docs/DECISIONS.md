@@ -567,3 +567,34 @@ a dos desplegaments).
 sincronització); 26 eines MCP amb D033; la política de
 seguretat de continguts (CSP) de l'app passa a ser un control de seguretat, no només higiene; cal
 construir l'app (`npm run gym:build`) abans de desplegar; còpia format 5.
+
+## D035 — Documents llargs dins de Jarvis — 2026-12-04
+
+**Estat:** **aprovada** per l'usuari el 2026-12-04 («aprovat, implementa-ho»). Excepció acotada a
+D030. Disseny i contracte a [DOCUMENTS](DOCUMENTS.md).
+**Context:** l'usuari vol que Jarvis guardi molta més informació sobre ell (perfil, preferències,
+experiència, detall dels projectes, cerca de pràctiques) i no vol crear documents fora de la seva
+base de dades. Les notes estan limitades a 4.000 caràcters i D030 enviava els textos llargs a
+Drive o Claude Docs amb un enllaç (`source_ref`).
+**Decisió:**
+1. Jarvis desa **documents en Markdown** a Neon (taula `documents`, fins a 100.000 caràcters), de
+   tres tipus: `profile` (sobre l'usuari, sense projecte), `reference` (detall llarg) i `note`
+   (lliure). Un document pot penjar d'un projecte o d'una assignatura: els documents d'un projecte
+   en són la «carpeta».
+2. **Historial de versions** (`document_versions`): cada canvi de títol o contingut desa abans la
+   versió anterior. El rol del Worker no esborra ni modifica versions.
+3. **Llegir només el necessari:** les llistes, les cerques i els resums de projecte retornen
+   títols i metadades, mai el text; el text es llegeix document a document i per trams.
+4. Sis eines MCP (i rutes HTTP equivalents) i regles de comportament als tres llocs de D031.
+5. D030 continua vigent per al correu, el calendari i els documents que ja viuen en un connector.
+**Justificació de l'excepció a D030:** l'usuari vol tota la seva informació personal en un sol
+lloc que controla, accessible des de qualsevol client de Claude, amb exportació i còpia pròpies;
+és el paper de Jarvis com a memòria.
+**Alternatives descartades:** continuar amb Drive/Claude Docs i `source_ref` (l'usuari no ho vol);
+Obsidian amb còpia a Neon (dos originals i sincronització); apujar el límit de les notes (el
+resum d'un projecte les llegeix totes i gastaria context); enllaços `[[ ]]`, adjunts i cerca
+semàntica (sense necessitat demostrada).
+**Conseqüències:** més dades personals en un sol lloc (mateixa protecció, més en joc); més text
+viatja al model quan es llegeix; un text enganxat d'una font externa pot contenir instruccions
+(les regles el tracten com a dada); migració 008, còpia de seguretat i purga ampliades; el límit
+de mida de les peticions puja per als documents; la Skill s'ha de tornar a pujar.
