@@ -241,6 +241,28 @@ descarten. El rol runtime **no té `DELETE`** a cap taula `gym_*` i no pot canvi
 l'entrenament d'una sèrie (permisos `UPDATE` per columnes, vegeu més avall). Només
 `npm run data:purge` esborra de debò (cicle de vida, més avall).
 
+## Documents: `documents` i `document_versions` (008, D035)
+
+**Estat:** implementades a `migrations/008_documents.sql` (branca `feat/documents`); **no
+aplicades a Neon**. Contracte i regles a [DOCUMENTS](DOCUMENTS.md); el fitxer de migració porta
+els comentaris detallats.
+
+| Taula | Camps principals |
+| --- | --- |
+| `documents` | `project_id` **o** `course_id` (com a màxim un; cap si `kind` és `profile`), `kind` (`profile`, `reference`, `note`), `title` (1–200, una línia), `content` (Markdown, 0–100.000 caràcters), `tags` (fins a 10; `a-z`, xifres i guions, 1–40), `status` (`active`/`archived`), `version` (≥ 1), `created_at`, `updated_at` (qualsevol canvi), `content_updated_at` (quan es va desar la versió actual), clau d'idempotència i empremta |
+| `document_versions` | `document_id`, `owner_id`, `version`, `title`, `content`, `created_at` (quan es va desar aquella versió); clau primària `(document_id, version)` |
+
+Cada canvi de títol o de text desa la versió anterior a `document_versions` i suma 1 a
+`version` **en una sola sentència SQL** (`UPDATE_DOCUMENT` a `src/domain-repository.js`, explicat a
+[ARCHITECTURE](ARCHITECTURE.md#documents-versió-i-canvi-en-una-sola-sentència-d035)); canviar
+etiquetes, tipus, estat o enllaços no en crea cap. «Caràcters» vol dir punts de codi Unicode,
+com `char_length` de PostgreSQL (un emoji compta 1). La BD comprova amb `CHECK` tot el que pot:
+tipus, estat, mides, format i nombre d'etiquetes, un sol enllaç, perfil sense enllaç i
+`version ≥ 1`; i amb claus foranes compostes que el projecte, l'assignatura i el document d'una
+versió són del mateix propietari. Índexs: `(owner_id, status, updated_at)` per als llistats, per
+projecte i per assignatura, GIN sobre `tags` i GIN de text complet sobre
+`to_tsvector('simple', title || ' ' || content)` per a la cerca.
+
 ## Permisos del rol runtime
 
 El Worker es connecta amb el rol `jarvis_runtime`, que ho concedeix `npm run db:migrate` i
@@ -262,11 +284,14 @@ editables.
 | gym_workouts (006) | name, started_at, ended_at, template_id, notes, source, external_id, status, updated_at, received_at, received_xid, received_seq |
 | gym_sets (006) | exercise_id, exercise_order, set_number, kind, weight_kg, reps, seconds, rpe, notes, completed_at, status, received_at (no `workout_id` ni `owner_id`) |
 | gym_sync_epoch (007) | cap (només `SELECT`) |
+| documents (008) | idempotency_key, title, content, kind, tags, status, version, project_id, course_id, updated_at, content_updated_at |
+| document_versions (008) | cap: una versió desada no es pot canviar mai (`SELECT` i `INSERT`) |
 
 Totes tenen `SELECT` i `INSERT`. Així, ni amb un error de codi el runtime pot canviar
 `owner_id`, `id`, `created_at` o `request_hash` d'una fila, ni el `course_id`, `kind` o
 `label` d'un grup (canviar-los en faria un altre grup). Els permisos de 001–004 estan
-aplicats a Neon (verificat amb `db:verify`); els de 006–007 **no estan aplicats a Neon**. Els
+aplicats a Neon (verificat amb `db:verify`); els de 006–007 **no estan aplicats a Neon**, ni els
+de 008 (provats amb PostgreSQL local a `npm run test:ops`). Els
 permisos negatius (inclosos els del gimnàs) s'han provat amb PostgreSQL local
 (`npm run test:ops`, 1/1 el 2026-12-02).
 
@@ -301,6 +326,7 @@ Què esborra la purga, si el descart té més de N dies:
 | summary_runs | files de dies anteriors al límit |
 | gym_workouts i gym_sets (D034) | entrenaments `discarded`, amb les seves sèries; i les sèries `discarded` d'un entrenament que continua |
 | gym_templates i gym_exercises (D034) | `archived` que cap altra cosa no fa servir (cap entrenament, sèrie o plantilla els referencia); els que encara s'usen es **conserven i l'ordre els informa** |
+| documents i document_versions (D035) | documents `archived`, amb totes les seves versions. Un document **actiu** d'un projecte o assignatura que es purga **no s'esborra**: només perd l'enllaç (`only unlinked`) |
 
 **Rellotge del gimnàs (D034).** Per als elements del gimnàs l'antiguitat es mesura amb
 `received_at`, l'instant en què **el servidor** va acceptar l'última versió, i mai amb
@@ -320,16 +346,17 @@ esborrat) i el llistat de connexions; `data:purge --confirm` i `oauth:revoke` s'
 només sobre PostgreSQL local. Ordres a [DEVELOPMENT](DEVELOPMENT.md) i riscos a
 [SECURITY_PRIVACY](SECURITY_PRIVACY.md).
 
-## Còpia lògica (format 5)
+## Còpia lògica (format 6)
 
-`npm run db:backup` desa `projects`, `courses`, `course_groups`, `tasks`, `notes` i, des del format 5, `gym_exercises`, `gym_templates`, `gym_workouts` i `gym_sets` en un
+`npm run db:backup` desa `projects`, `courses`, `course_groups`, `tasks`, `notes`, des del format 5 `gym_exercises`, `gym_templates`, `gym_workouts` i `gym_sets`, i des del format 6 `documents` i `document_versions` (amb el text sencer) en un
 fitxer nou `backups/jarvis-<data>.json` (mai en sobreescriu cap; en clar i privat);
 `npm run db:restore` restaura l'últim en una BD buida i reconstrueix l'esquema. La
 restauració és una sola transacció: si falla, la BD queda buida. **Fora de la còpia:**
 `oauth_grants` i `summary_runs`, perquè són estat operatiu; després de restaurar cal tornar
 a executar `db:migrate` i tornar a connectar els clients.
 
-Des de D034 s'escriu el **format 5** (format 4 més les taules del gimnàs). El marcador de recepció
+Des de D035 s'escriu el **format 6** (format 5 més els documents i les seves versions); el
+**format 5** es restaura sense documents. Des de D034 es va escriure el **format 5** (format 4 més les taules del gimnàs). El marcador de recepció
 i l'identificador de BD **no hi són**: en restaurar, cada fila rep un marcador nou i la BD el seu
 propi identificador. Els **formats 2, 3 i 4** encara es restauren, sense files de gimnàs. El
 **format 4** es va escriure des de D031 i (afegeix `current_state`, `current_state_updated_at` i la
@@ -347,8 +374,8 @@ de format 3 provada només en local). Procediment a
 
 `jarvis_migrations`: version (PK), sha256 i applied_at. Només accessible al rol
 migrador, no al runtime. `npm run db:migrate` aplica 001 i les migracions posteriors
-(fins a 007) i registra cada revisió amb el seu checksum atòmicament amb l'esquema.
-No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–005 (comprovat el 2026-12-02); la 006 i la 007 estan implementades i **pendents d'aplicar**.
+(fins a 008) i registra cada revisió amb el seu checksum atòmicament amb l'esquema.
+No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–005 (comprovat el 2026-12-02); la 006 i la 007 estan implementades i **pendents d'aplicar**. La 008 (documents) està implementada a `feat/documents` i **pendent d'aplicar**.
 Còpia/restauració a [DEVELOPMENT](DEVELOPMENT.md), decisions D018–D019, D026 i D027.
 
 ## Model conceptual futur (no implementat)

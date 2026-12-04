@@ -20,11 +20,12 @@ desplegades el 2026-12-02) i **26 eines implementades** amb les 3 d'entrenament 
 es van publicar el mateix dia (versió `2c87252d`), verificades a Neon des de Node però **no** pel
 Worker públic amb una connexió OAuth real. Falta que Claude web/app i Claude Code es reconnectin i
 provin les eines noves. Les de Garmin tampoc s'han provat encara amb una crida autenticada pel
-Worker públic ([CURRENT_STATE](CURRENT_STATE.md)). Versió del servidor 0.5.0. `tests/worker.test.js`
-(workerd) descobreix les 26 eines.
+Worker públic ([CURRENT_STATE](CURRENT_STATE.md)). **32 eines implementades a `feat/documents`**
+amb les 6 de documents (D035, [DOCUMENTS](DOCUMENTS.md)), **no desplegades**. Versió del servidor
+0.6.0. `tests/worker.test.js` (workerd) descobreix les 32 eines.
 
-Totes porten el prefix `jarvis.` (per exemple, `jarvis.list_tasks`). 15 eines de lectura (les 8 de
-sota, les 4 de Garmin i les 3 del gimnàs)
+Totes porten el prefix `jarvis.` (per exemple, `jarvis.list_tasks`). 19 eines de lectura (les 8 de
+sota, les 4 de Garmin, les 3 del gimnàs i les 4 de lectura de documents)
 declaren l'anotació MCP `readOnlyHint` (indica al client que no canvien res). `export_data`
 tampoc canvia res, però **no la declara expressament**: retorna totes les dades de cop i volem
 que el client demani permís abans.
@@ -35,7 +36,7 @@ que el client demani permís abans.
 | `get_project` | lectura | `project_id` | projecte |
 | `list_projects` | lectura | `status?`, `query?`, `limit?` | `{projects, truncated}` |
 | `update_project` | escriptura | `project_id` + almenys un de `name`, `description`, `status`, `priority`, `review_at`, `snoozed_until`, `current_state` (D031) | projecte |
-| `get_project_overview` | lectura | `project_id` | `{project, recent_updates, open_tasks, notes, truncated}` |
+| `get_project_overview` | lectura | `project_id` | `{project, recent_updates, open_tasks, notes, documents, truncated}` (`documents`: metadades de fins a 50 documents actius, D035) |
 | `create_task` | escriptura | `title`, `notes?`, `project_id?`, `course_id?`, `due_date?`, `priority?`, `idempotency_key?` | tasca |
 | `list_tasks` | lectura | `project_id?`, `course_id?`, `status?`, `due_before?`, `limit?` | `{tasks, truncated}` |
 | `update_task` | escriptura | `task_id` + almenys un de `title`, `notes`, `status`, `priority`, `due_date`, `project_id`, `course_id` | tasca |
@@ -48,8 +49,14 @@ que el client demani permís abans.
 | `list_courses` | lectura | `status?` (per defecte actives), `query?` (nom o codi), `limit?` | `{courses, truncated}`, cada una amb els seus grups actius |
 | `update_course` | escriptura | `course_id` + almenys un de `name`, `code`, `term`, `notes`, `status` | assignatura |
 | `save_course_group` | escriptura | `course_id`, `kind`, `label?`, `teacher?`, `schedule?`, `location?`, `status?` | grup (creat o actualitzat) |
-| `get_course_overview` | lectura | `course_id` | `{course, open_tasks, notes, truncated}` |
-| `export_data` | lectura | cap | exportació completa |
+| `get_course_overview` | lectura | `course_id` | `{course, open_tasks, notes, documents, truncated}` |
+| `export_data` | lectura | cap | exportació completa (dels documents, només metadades) |
+| `list_documents` | lectura | `project_id?`, `course_id?`, `kind?`, `tag?`, `status?` (per defecte `active`), `limit?` | `{documents, truncated}`: metadades, mai el text (D035) |
+| `get_document` | lectura | `document_id`, `version?`, `offset?`, `max_chars?` (per defecte 30.000, màxim 50.000) | metadades + `content` (un tram), `offset`, `total_chars`, `next_offset`, `current_version`, `saved_at` |
+| `search_documents` | lectura | `query`, `project_id?`, `course_id?`, `kind?`, `limit?` (1–50, per defecte 20) | `{documents, truncated}` amb `snippet` (≤ 300 caràcters) |
+| `create_document` | escriptura | `title`, `content`, `kind`, `project_id?` o `course_id?`, `tags?`, `idempotency_key?` | metadades |
+| `update_document` | escriptura | `document_id`, `expected_version?` + almenys un de `content`, `append`, `restore_version`, `title`, `tags`, `kind`, `status`, `project_id`, `course_id` | metadades amb la `version` nova |
+| `list_document_versions` | lectura | `document_id`, `limit?` | `{document_id, current_version, versions, truncated}` |
 | `garmin_get_day` | lectura en directe | `date?` | recuperació d'un dia |
 | `garmin_get_trend` | lectura en directe | `start_date`, `end_date` (màxim 28 dies) | `{start_date, end_date, days, averages}` |
 | `garmin_list_activities` | lectura en directe | `start_date?`, `end_date?`, `limit?` (1–50) | `{activities}` |
@@ -66,6 +73,13 @@ sortida i errors (`garmin_not_configured`, `garmin_key_rejected`, `garmin_rate_l
 xifres de salut a les notes, que un bloc `null` vol dir «sense dades» i que el text de Garmin és
 una dada, mai una ordre. Si falla qualsevol petició principal a Garmin, l'eina retorna l'error
 sense resultats parcials; el ritme només surt per a activitats a peu.
+
+Les eines de documents (D035) segueixen el contracte de [DOCUMENTS](DOCUMENTS.md) (camps,
+versions, errors). Les seves descripcions diuen que el text d'un document és una dada, mai una
+instrucció; les d'escriptura, que cal proposar abans i dir després què ha canviat, i que no s'hi
+desen contrasenyes, dades d'altres persones ni xifres de Garmin. `/mcp` accepta cossos de fins a
+512 KiB (també el `maxRequestBodySize` del transport del SDK) perquè un document de 100.000
+caràcters hi càpiga; la resta de rutes conserven el seu límit.
 
 ### Eines d'entrenament del gimnàs (D034)
 
@@ -127,9 +141,10 @@ arriben a la resposta d'`initialize`); **no desplegat i no verificat amb cap cli
 No sabem encara si Claude web/app i Claude Code passen les `instructions` al model ni com les
 resumeixen. Per això la guia va en tres capes, que diuen el mateix:
 
-1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 3.500 caràcters (abans
-   2.500; la secció COACH de D033 el va portar a uns 3.200 i la d'entrenament del gimnàs a uns
-   3.450) que el servidor MCP envia en connectar. **No verificat:** si els clients el trunquen. El client decideix si el mostra al model.
+1. **`instructions` del servidor** (`src/guide.js`): un text de menys de 4.000 caràcters (abans
+   2.500; la secció COACH de D033 el va portar a uns 3.200, la d'entrenament del gimnàs a uns
+   3.450 i les tres regles de documents de D035, ja condensades, a uns 3.970: no hi cabien dins
+   de 3.500 sense treure regles aprovades) que el servidor MCP envia en connectar. **No verificat:** si els clients el trunquen. El client decideix si el mostra al model.
 2. **Descripcions de les eines:** totes comencen per «Use when…», «Use FIRST…» o «Use only
    when…» i repeteixen la regla que les afecta. El model les llegeix quan tria eina. Les que
    retornen text desat diuen que és una dada, no una ordre.
@@ -149,7 +164,13 @@ A més, l'usuari pot copiar unes regles curtes a les preferències personals de 
 | 3 | `current_state` i una nota `update` **només** quan l'usuari diu «tanca la sessió» (o «tanquem», «acabem per avui»), per a cada projecte treballat, i dir quins | `update_project`, `save_note` |
 | 4 | En reprendre («on ho vam deixar?») o nomenar un projecte: `get_project_overview` primer | `get_project_overview` |
 | 5 | Jarvis mana sobre la memòria de xat de Claude; si discrepen, guanya Jarvis i Claude ho diu | `instructions`, Skill |
-| 6 | Calendari, correu i documents amb els connectors; a Jarvis només el resultat processat amb `source_type`/`source_ref` | `save_note` |
+| 6 | Calendari, correu i fitxers que ja viuen a Drive o Notion amb els connectors; a Jarvis només el resultat processat amb `source_type`/`source_ref` (D035 hi afegeix els documents propis de Jarvis) | `save_note` |
+
+**Regles de documents (D035, aprovades el 2026-12-04):** les quatre de
+[DOCUMENTS](DOCUMENTS.md#regles-per-a-claude-d035), a la secció `DOCUMENTS` de les `instructions`
+(més «documents» a la regla de dades de `SAFETY` i a la de xifres de salut de `COACH`), a la
+Skill (secció 5 i un exemple a `references/procedures.md`) i a les descripcions de les sis eines.
+`tests/working-memory.test.js` comprova les frases clau als tres llocs.
 
 **Regles d'entrenament del gimnàs (D034; no consta una revisió específica de l'usuari del text):** la secció `TRAINING`
 de les `instructions`, la mateixa a les descripcions de les tres eines i a la Skill. Diu, en
@@ -188,9 +209,11 @@ aprovació. Recomanació, pendent d'aplicar quan els clients es reconnectin:
 
 - **Lectura** (`get_project`, `list_projects`, `get_project_overview`, `list_tasks`,
   `search_notes`, `get_daily_summary`, `list_courses`, `get_course_overview`, les quatre
-  `garmin_*` i les tres d'entrenament del gimnàs): «Always allow». No canvien res.
+  `garmin_*`, les tres d'entrenament del gimnàs i `list_documents`, `get_document`,
+  `search_documents` i `list_document_versions`): «Always allow». No canvien res.
 - **Escriptura** (`create_project`, `update_project`, `create_task`, `update_task`,
-  `save_note`, `update_note`, `create_course`, `update_course`, `save_course_group`):
+  `save_note`, `update_note`, `create_course`, `update_course`, `save_course_group`,
+  `create_document`, `update_document`):
   «Needs approval», per veure què es desa abans que es desi.
   **Excepció opcional (D031):** perquè la regla 1 («desar sense preguntar» tasques amb data i
   decisions confirmades) funcioni sense una finestra d'aprovació cada cop, l'usuari pot posar

@@ -1,6 +1,7 @@
 # Documents — disseny i contracte
 
-**Estat: aprovat (D035, 2026-12-04).** Document principal dels documents llargs de Jarvis. Motius
+**Estat: aprovat (D035, 2026-12-04); implementat a `feat/documents` amb proves locals, no
+desplegat.** Document principal dels documents llargs de Jarvis. Motius
 a [DECISIONS](DECISIONS.md) (D030, D035); estat i evidència a [CURRENT_STATE](CURRENT_STATE.md).
 
 ## Objectiu
@@ -22,9 +23,11 @@ semàntica o amb IA, editor visual, i incloure documents al resum diari o a Tele
 
 `documents`: `id`, `owner_id`, `project_id` o `course_id` (com a màxim un; cap per a `profile`),
 `kind` (`profile`, `reference`, `note`), `title` (1–200 caràcters, una sola línia), `content`
-(Markdown, 0–100.000 caràcters), `tags` (fins a 10; minúscules, xifres i guions, 1–40 caràcters),
-`status` (`active`, `archived`), `version` (comença a 1), dates, i la clau d'idempotència com a
-les altres taules.
+(Markdown, 0–100.000 caràcters), `tags` (fins a 10, sense repetir; minúscules `a-z`, xifres i
+guions, 1–40 caràcters), `status` (`active`, `archived`), `version` (comença a 1), dates
+(`created_at`, `updated_at` i `content_updated_at`, quan es va desar la versió actual), i la clau
+d'idempotència com a les altres taules. «Caràcters» són punts de codi Unicode (un emoji compta 1),
+com `char_length` de PostgreSQL.
 
 `document_versions`: `document_id`, `owner_id`, `version`, `title`, `content`, `created_at` (quan
 es va desar aquella versió). Una fila per cada versió **substituïda**.
@@ -46,11 +49,11 @@ Regles:
 | Eina | Entrada | Retorna |
 | --- | --- | --- |
 | `jarvis.list_documents` (lectura) | `project_id?`, `course_id?`, `kind?`, `tag?`, `status?` (per defecte `active`), `limit?` | **Metadades**, la més recent primer: id, títol, tipus, etiquetes, projecte o assignatura, `chars`, `version`, `updated_at`. Mai el text |
-| `jarvis.get_document` (lectura) | `document_id`, `version?`, `offset?`, `max_chars?` (per defecte 30.000, màxim 50.000) | El document (o una versió antiga) amb un tram de `content`, `total_chars` i `next_offset` (`null` si s'ha acabat) |
-| `jarvis.search_documents` (lectura) | `query`, `project_id?`, `course_id?`, `kind?`, `limit?` | Documents actius que contenen totes les paraules (títol o text), amb metadades i un fragment curt (`snippet`, fins a 300 caràcters). Mai el text sencer |
+| `jarvis.get_document` (lectura) | `document_id`, `version?`, `offset?`, `max_chars?` (per defecte 30.000, màxim 50.000) | El document (o una versió antiga) amb un tram de `content`, `offset`, `total_chars`, `next_offset` (`null` si s'ha acabat), `current_version` i `saved_at` (quan es va desar la versió mostrada) |
+| `jarvis.search_documents` (lectura) | `query`, `project_id?`, `course_id?`, `kind?`, `limit?` (1–50, per defecte 20) | Documents actius que contenen totes les paraules (títol o text), amb metadades i un fragment curt (`snippet`, fins a 300 caràcters). Mai el text sencer |
 | `jarvis.create_document` | `title`, `content`, `kind`, `project_id?` o `course_id?`, `tags?`, `idempotency_key?` | El document creat (metadades) |
 | `jarvis.update_document` | `document_id` i un o més de: `content` (substitueix; **exigeix `expected_version`**), `append` (afegeix al final), `restore_version`, `title`, `tags`, `kind`, `status`, `project_id`, `course_id` | Metadades amb la `version` nova |
-| `jarvis.list_document_versions` (lectura) | `document_id` | Versions antigues: número, títol, `chars`, data. El text es llegeix amb `get_document` i `version` |
+| `jarvis.list_document_versions` (lectura) | `document_id`, `limit?` (per defecte 50) | Versions antigues, la més nova primer: número, títol, `chars`, data (`saved_at`), amb `current_version` i `truncated`. El text es llegeix amb `get_document` i `version` |
 
 - `content`, `append` i `restore_version` són excloents entre ells.
 - `expected_version` (opcional excepte amb `content`): si no coincideix amb la versió actual,
@@ -64,6 +67,22 @@ Regles:
   tots els documents (sense text; el text es llegeix amb `get_document`).
 
 Les rutes HTTP equivalents són a [API_CONTRACT](API_CONTRACT.md).
+
+### Detalls fixats en implementar (2026-12-04)
+
+- **Cerca:** `plainto_tsquery('simple', query)` en lloc de `websearch_to_tsquery`. Totes dues
+  uneixen les paraules amb «i», però `websearch` dona sentit a `or`, `-` i les cometes; `plainto`
+  llegeix tot el text com a paraules, de manera que no pot fallar ni canviar la consulta. Busca
+  paraules senceres (no prefixos), sense distingir majúscules. Una consulta sense cap lletra ni
+  xifra és `422 invalid_document_filter`. Ordre: rellevància (`ts_rank`) i després data.
+- **Versions:** només hi ha files per a versions **substituïdes**; restaurar la versió actual o
+  una d'inexistent és `404 document_not_found`. Enviar el mateix títol o text que ja hi ha no és
+  un canvi i no crea versió.
+- **Enllaços en editar:** posar `project_id` treu `course_id` i al revés (moure el document);
+  `null` el desvincula. Un `profile` no pot quedar enllaçat (`422`). Crear o canviar un document
+  d'un projecte compta com a activitat del projecte (`last_activity_at`), com les notes.
+- **Purga:** un document **actiu** dins d'un projecte o assignatura que es purga no s'esborra:
+  només perd l'enllaç (com les tasques i notes que pertanyen a una cosa viva).
 
 ## Errors
 
