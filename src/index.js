@@ -7,6 +7,7 @@ import { neonRepository } from './repository.js';
 import { handleMcp } from './mcp.js';
 import { createGarminService } from './garmin.js';
 import { handleOAuth, isConsentSubmission, resourceMetadataUrl } from './oauth.js';
+import { DOCUMENT_MAX_BYTES } from './documents.js';
 
 // The gym sync API. URL parsing has already resolved "..", so a path cannot escape this prefix.
 const isGymRoute = url => url.pathname.startsWith('/api/v1/gym/');
@@ -15,7 +16,8 @@ const json = (body, status = 200) => Response.json(body, {
   status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
 });
 
-// Default body limit for every route. Only the gym sync route asks for more (see api.js).
+// Default body limit for every route. Only the gym sync route and the routes that can carry a whole
+// document (/mcp and /api/v1/documents, D035) ask for more, always after authentication.
 const MAX_BODY_BYTES = 16384;
 
 // Reads the body with a hard size limit and the expected media type.
@@ -91,10 +93,11 @@ export function createApp(repositoryFactory = env => neonRepository(env.DATABASE
         const sendSummary = ownerId => sendSummaryNow(env, services.summary, ownerId, fetchUpstream);
         services.garmin = createGarminService(env, { fetchUpstream, clock });
         if (url.pathname === '/mcp') {
-          // Bound the body before handing parsed JSON back through the official transport.
+          // Bound the body before handing parsed JSON back through the official transport. The
+          // limit is 512 KiB so create_document and update_document can carry 100,000 characters.
           let incoming = request;
           if (request.method === 'POST') {
-            const body = await readJson(request);
+            const body = await readJson(request, DOCUMENT_MAX_BYTES);
             incoming = new Request(request.url, { method: 'POST', headers: request.headers,
               body: JSON.stringify(body) });
           }

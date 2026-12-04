@@ -37,7 +37,7 @@ await runSafely(async () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
       requestInit: { headers }, fetch: (url, options) => send(new Request(url, options)),
     }));
-    assert.equal((await client.listTools()).tools.length, 23);
+    assert.equal((await client.listTools()).tools.length, 32);
     assert.deepEqual((await client.callTool({ name: 'jarvis.get_project', arguments: { project_id: first.id } })).structuredContent, first);
     const result = await client.callTool({ name: 'jarvis.create_project', arguments: {
       name: 'Synthetic Neon MCP proof', idempotency_key: 'jarvis-neon-mcp-proof',
@@ -92,6 +92,32 @@ await runSafely(async () => {
     assert.ok(resumed.recent_updates.some(found => found.id === entry.id));
     assert.equal(resumed.notes.some(found => found.id === entry.id), false);
     assert.ok(client.getInstructions()?.includes('get_project_overview'));
+    // Documents (D035): idempotent creation, slices, append with a saved version, search, history,
+    // overview, and a 100,000-character document through the HTTP route (512 KiB body limit).
+    const document = await tool('create_document', { title: 'Synthetic Neon document proof', kind: 'reference',
+      content: 'Synthetic Neon document text 😀 for the proof.', project_id: first.id, tags: ['neon-proof'],
+      idempotency_key: 'jarvis-neon-document-proof' });
+    const before = await tool('get_document', { document_id: document.id, max_chars: 5 });
+    assert.equal(before.content.length, 5);
+    const appended = await tool('update_document', { document_id: document.id, append: 'Synthetic Neon append proof.',
+      expected_version: before.version });
+    assert.equal(appended.version, before.version + 1);
+    assert.ok((await tool('list_document_versions', { document_id: document.id })).versions.some(found => found.version === before.version));
+    assert.ok((await tool('list_documents', { tag: 'neon-proof' })).documents.some(found => found.id === document.id));
+    const searched = await tool('search_documents', { query: 'synthetic neon document proof' });
+    assert.ok(searched.documents.some(found => found.id === document.id && found.snippet.length <= 300));
+    assert.ok((await tool('get_project_overview', { project_id: first.id })).documents.some(found => found.id === document.id));
+    const longText = 'Synthetic long line for the Neon proof. '.repeat(2500);
+    const long = await send(new Request(`${base}/api/v1/documents`, { method: 'POST',
+      headers: { ...headers, 'Idempotency-Key': 'jarvis-neon-long-document-proof' },
+      body: JSON.stringify({ title: 'Synthetic Neon long document proof', kind: 'note', content: longText }) }));
+    assert.equal(long.status, 201);
+    const longDocument = await long.json();
+    assert.equal(longDocument.chars, 100000);
+    const head = await tool('get_document', { document_id: longDocument.id, max_chars: 50000 });
+    const tail = await tool('get_document', { document_id: longDocument.id, offset: head.next_offset, max_chars: 50000 });
+    assert.equal(head.content + tail.content, longText);
+    await tool('update_document', { document_id: longDocument.id, status: 'archived' });
     const listed = await send(new Request(`${base}/api/v1/tasks?project_id=${first.id}`, { headers }));
     assert.equal(listed.status, 200);
     assert.ok((await listed.json()).tasks.some(found => found.id === task.id));

@@ -1,5 +1,6 @@
 import { AppError } from './errors.js';
 import { SYNC_MAX_BYTES } from './gym.js';
+import { DOCUMENT_MAX_BYTES } from './documents.js';
 
 // HTTP adapter for the domain services: the same operations the MCP tools expose.
 // Returns a [body, status] pair, or throws 404 when no route matches.
@@ -11,11 +12,12 @@ function objectBody(body, code) {
   return body;
 }
 
-// Query strings are text; listed numeric and boolean filters are converted before validation.
+// Query strings are text; listed numeric and boolean filters are converted before validation
+// (up to 6 digits: a document offset can reach 100,000).
 function filters(url, { numbers = ['limit'], booleans = [] } = {}) {
   const input = {};
   for (const [name, value] of url.searchParams) {
-    if (numbers.includes(name)) input[name] = /^[0-9]{1,4}$/.test(value) ? Number(value) : value;
+    if (numbers.includes(name)) input[name] = /^[0-9]{1,6}$/.test(value) ? Number(value) : value;
     else if (booleans.includes(name)) input[name] = value === 'true' ? true : value === 'false' ? false : value;
     else input[name] = value;
   }
@@ -23,7 +25,7 @@ function filters(url, { numbers = ['limit'], booleans = [] } = {}) {
 }
 
 export async function handleApi(request, url, { services, owner, readJson, sendSummary }) {
-  const { projects, tasks, notes, summary, courses, gym, coach, garmin } = services;
+  const { projects, tasks, notes, summary, courses, documents, gym, coach, garmin } = services;
   const [, collection, id, action, ...rest] = url.pathname.slice('/api/v1'.length).split('/');
   if (!url.pathname.startsWith('/api/v1/') || rest.length) throw new AppError(404, 'route_not_found');
   // The route name replaces ids with ":id" so the switch below can match it.
@@ -43,12 +45,14 @@ export async function handleApi(request, url, { services, owner, readJson, sendS
   }
   const route = `${request.method} ${parts.join('/')}`;
   // The idempotency key travels in a header, never in the JSON body.
+  // Only the documents routes accept bodies of up to 512 KiB (a whole document); the rest keep 16 KiB.
+  const maxBytes = collection === 'documents' ? DOCUMENT_MAX_BYTES : undefined;
   const creation = async code => {
-    const body = objectBody(await readJson(request), code);
+    const body = objectBody(await readJson(request, maxBytes), code);
     const key = request.headers.get('Idempotency-Key');
     return { ...body, ...(key === null ? {} : { idempotency_key: key }) };
   };
-  const change = async (code, name) => ({ ...objectBody(await readJson(request), code), [name]: id });
+  const change = async (code, name) => ({ ...objectBody(await readJson(request, maxBytes), code), [name]: id });
 
   switch (route) {
     case 'POST projects': return [await projects.create(owner, await creation('invalid_project')), 201];
@@ -67,6 +71,14 @@ export async function handleApi(request, url, { services, owner, readJson, sendS
     case 'PATCH courses/:id': return [await courses.update(owner, await change('invalid_course_update', 'course_id'))];
     case 'GET courses/:id/overview': return [await courses.overview(owner, { course_id: id })];
     case 'PUT courses/:id/groups': return [await courses.saveGroup(owner, await change('invalid_course_group', 'course_id'))];
+    // Documents (D035, docs/DOCUMENTS.md). "documents/search" is a fixed name, never a document id.
+    case 'POST documents': return [await documents.create(owner, await creation('invalid_document')), 201];
+    case 'GET documents': return [await documents.list(owner, filters(url))];
+    case 'GET documents/:id':
+      if (id === 'search') return [await documents.search(owner, filters(url))];
+      return [await documents.get(owner, { ...filters(url, { numbers: ['version', 'offset', 'max_chars'] }), document_id: id })];
+    case 'PATCH documents/:id': return [await documents.update(owner, await change('invalid_document_update', 'document_id'))];
+    case 'GET documents/:id/versions': return [await documents.versions(owner, { ...filters(url), document_id: id })];
     case 'GET export': return [await services.exportData(owner)];
     case 'GET daily-summary': return [await summary.daily(owner, filters(url))];
     case 'POST daily-summary/send': return [await sendSummary(owner)];

@@ -2,6 +2,7 @@ import { createProjectService, projectLookup, projectView } from './projects.js'
 import { createTaskService, taskView } from './tasks.js';
 import { createNoteService, noteView } from './notes.js';
 import { createCourseService, courseView, groupView } from './courses.js';
+import { OVERVIEW_DOCUMENTS, createDocumentService, documentView } from './documents.js';
 import { createSummaryService } from './summary.js';
 import { createGymService, exerciseView, setView, templateView, workoutView } from './gym.js';
 import { createCoachService } from './gym-coach.js';
@@ -30,6 +31,7 @@ export function createServices(repository, clock = Date.now) {
     tasks: createTaskService(repository, clock),
     notes: createNoteService(repository, clock),
     courses: createCourseService(repository, clock),
+    documents: createDocumentService(repository, clock),
     summary: createSummaryService(repository, clock),
     gym,
     // Read-only training summaries for Claude, built on the gym service's owner-scoped reads.
@@ -39,15 +41,19 @@ export function createServices(repository, clock = Date.now) {
       const { project_id } = parse(projectLookup, input, 'invalid_project_id');
       const project = await projects.get(owner, { project_id }); // throws 404 when missing or foreign
       // The project's current state comes first (inside `project`), then the latest log entries,
-      // open tasks and the rest of its active notes (the log entries are not repeated there).
-      const [tasks, notes, updates] = await Promise.all([
+      // open tasks, the rest of its active notes (the log entries are not repeated there) and the
+      // titles of its active documents (their text is read with get_document).
+      const [tasks, notes, updates, documents] = await Promise.all([
         repository.listTasks(owner, { project_id, status: 'open', due_before: null, limit: 101 }),
         repository.searchNotes(owner, { query: null, kind: null, project_id, include_inactive: false, limit: 101,
           exclude_updates: true }),
         repository.searchNotes(owner, { query: null, kind: 'update', project_id, include_inactive: false, limit: RECENT_UPDATES }),
+        repository.listDocuments(owner, { project_id, course_id: null, kind: null, tag: null, status: 'active',
+          limit: OVERVIEW_DOCUMENTS + 1 }),
       ]);
       return { project, recent_updates: updates.map(noteView), open_tasks: tasks.slice(0, 100).map(taskView),
-        notes: notes.slice(0, 100).map(noteView), truncated: tasks.length > 100 || notes.length > 100 };
+        notes: notes.slice(0, 100).map(noteView), documents: documents.slice(0, OVERVIEW_DOCUMENTS).map(documentView),
+        truncated: tasks.length > 100 || notes.length > 100 || documents.length > OVERVIEW_DOCUMENTS };
     },
     // Portability: everything stored about the owner, including inactive, cancelled and archived
     // items, in the same public form the other operations return.
@@ -66,6 +72,10 @@ export function createServices(repository, clock = Date.now) {
         if (rows.length > cap) result.truncated_tables.push(table);
         result[table] = rows.slice(0, cap).map(view);
       }
+      // Documents: metadata of every document, archived ones included, never the text (D035).
+      const documents = await repository.exportDocuments(owner, EXPORT_LIMIT + 1);
+      if (documents.length > EXPORT_LIMIT) result.truncated_tables.push('documents');
+      result.documents = documents.slice(0, EXPORT_LIMIT).map(documentView);
       result.truncated = result.truncated_tables.length > 0;
       return result;
     },
