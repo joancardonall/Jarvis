@@ -13,7 +13,7 @@ export async function migrationDefinition() {
 const LATER_MIGRATIONS = [{ version: '002', file: '002_oauth_grants.sql' },
   { version: '003', file: '003_tasks_notes_summary.sql' }, { version: '004', file: '004_courses.sql' },
   { version: '005', file: '005_working_memory.sql' }, { version: '006', file: '006_gym.sql' },
-  { version: '007', file: '007_gym_sync_epoch.sql' }];
+  { version: '007', file: '007_gym_sync_epoch.sql' }, { version: '008', file: '008_documents.sql' }];
 const withoutTransaction = sql => sql.replace(/^BEGIN;\s*/, '').replace(/COMMIT;\s*$/, '');
 
 export async function laterMigrations() {
@@ -94,6 +94,11 @@ export const RUNTIME_GRANTS = [
   // Gym sync epoch (007): the identifier of this database written into every changes cursor. Read
   // only: the Worker can never change it, so it cannot make old cursors valid again.
   'GRANT SELECT ON public.gym_sync_epoch TO jarvis_runtime',
+  // Documents (008, D035): only the editable columns of a document. A replaced version is written
+  // once and never changed: no UPDATE at all on document_versions, and no DELETE anywhere.
+  `GRANT SELECT, INSERT, UPDATE (idempotency_key, title, content, kind, tags, status, version, project_id, course_id,
+     updated_at, content_updated_at) ON public.documents TO jarvis_runtime`,
+  'GRANT SELECT, INSERT ON public.document_versions TO jarvis_runtime',
 ];
 // What `npm run db:verify` checks while connected AS the runtime role: every value must be true.
 // Exported so the operations test runs exactly the same query against a real cluster.
@@ -146,6 +151,16 @@ export const RUNTIME_PRIVILEGE_CHECK = `SELECT
     NOT has_table_privilege(current_user,'public.gym_sync_epoch','INSERT') AS no_gym_epoch_insert,
     NOT has_table_privilege(current_user,'public.gym_sync_epoch','UPDATE') AS no_gym_epoch_update,
     NOT has_table_privilege(current_user,'public.gym_sync_epoch','DELETE') AS no_gym_epoch_delete,
+    has_table_privilege(current_user,'public.documents','SELECT, INSERT') AS can_use_documents,
+    has_column_privilege(current_user,'public.documents','content','UPDATE') AS can_edit_documents,
+    has_column_privilege(current_user,'public.documents','version','UPDATE') AS can_version_documents,
+    NOT has_column_privilege(current_user,'public.documents','owner_id','UPDATE') AS document_owner_fixed,
+    NOT has_column_privilege(current_user,'public.documents','id','UPDATE') AS document_id_fixed,
+    NOT has_column_privilege(current_user,'public.documents','request_hash','UPDATE') AS document_fingerprint_fixed,
+    NOT has_table_privilege(current_user,'public.documents','DELETE') AS no_document_delete,
+    has_table_privilege(current_user,'public.document_versions','SELECT, INSERT') AS can_save_document_versions,
+    NOT has_any_column_privilege(current_user,'public.document_versions','UPDATE') AS no_document_version_update,
+    NOT has_table_privilege(current_user,'public.document_versions','DELETE') AS no_document_version_delete,
     NOT has_schema_privilege(current_user,'public','CREATE') AS no_ddl
     FROM pg_roles WHERE rolname=current_user`;
 
@@ -153,12 +168,14 @@ export async function grantRuntime(client) {
   for (const statement of RUNTIME_GRANTS) await client.query(statement);
 }
 
-// Logical backup: the user's data, that is projects, courses, tasks and notes. OAuth grants and
+// Logical backup: the user's data, that is projects, courses, tasks, notes, gym data and documents
+// with their versions. OAuth grants and
 // the summary ledger are operational state and are deliberately left out: after a restore, clients
 // log in again. Every value is validated before it is written or restored.
-// Format 5 is written (format 4 plus the gym tables); formats 2 (before courses), 3 (before
-// working memory) and 4 (before gym) can still be restored: fields and tables added later take
-// their defaults, exactly as the migrations give them to existing rows (no gym rows).
+// Format 6 is written (format 5 plus documents and document_versions, D035); formats 2 (before
+// courses), 3 (before working memory), 4 (before gym) and 5 (before documents) can still be
+// restored: fields and tables added later take their defaults, exactly as the migrations give
+// them to existing rows (no gym rows, no documents).
 const id = z.string().uuid();
 const instant = z.iso.datetime();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
@@ -168,6 +185,9 @@ const priority = z.enum(['low', 'normal', 'high']);
 const muscle = z.enum(GYM_MUSCLES);
 const gymName = z.string().min(1).max(100);
 const numericText = z.string().regex(/^-?\d{1,4}(\.\d{1,20})?$/);
+// Documents count characters as code points, like PostgreSQL's char_length.
+const documentTitle = z.string().min(1).max(200);
+const documentText = z.string().refine(value => Array.from(value).length <= 100000);
 // Order matters for restoring: a table comes after the tables it references.
 const TABLES = {
   projects: z.object({ id, owner_id: id, name: z.string().min(1).max(200), description: z.string().max(2000),
@@ -191,6 +211,14 @@ const TABLES = {
     course_id: id.nullable().default(null),
     source_type: z.enum(['conversation', 'gmail', 'calendar', 'drive', 'notion', 'web', 'other']).default('conversation'),
     source_ref: z.string().max(500).default(''), source_date: day.default(null) }).strict(),
+  // Documents (008, format 6), then their replaced versions (which point to a document).
+  documents: z.object({ id, owner_id: id, project_id: id.nullable(), course_id: id.nullable(),
+    kind: z.enum(['profile', 'reference', 'note']), title: documentTitle, content: documentText,
+    tags: z.array(z.string().regex(/^[a-z0-9-]{1,40}$/)).max(10), status: z.enum(['active', 'archived']),
+    version: z.number().int().min(1), created_at: instant, updated_at: instant, content_updated_at: instant,
+    idempotency_key: key, request_hash: hash }).strict(),
+  document_versions: z.object({ document_id: id, owner_id: id, version: z.number().int().min(1), title: documentTitle,
+    content: documentText, created_at: instant }).strict(),
   // Gym (006, format 5). The receive marker (received_xid, received_seq) is NOT in the file: it
   // is the position of a row in GET /gym/changes of THIS database. On restore the column defaults
   // give every row a new marker inside the restore transaction, so a phone that syncs from an
@@ -216,11 +244,13 @@ const TABLES = {
 // jsonb columns are sent to PostgreSQL as JSON text (pg would turn a JavaScript array into a
 // PostgreSQL array literal instead).
 const JSON_COLUMNS = { gym_templates: ['exercises'] };
-const payloadSchema = z.object({ format: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+const payloadSchema = z.object({ format: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
   migrations: z.record(z.string(), z.string()),
   projects: z.array(TABLES.projects).max(10000), courses: z.array(TABLES.courses).max(1000).default([]),
   course_groups: z.array(TABLES.course_groups).max(10000).default([]),
   tasks: z.array(TABLES.tasks).max(50000), notes: z.array(TABLES.notes).max(50000),
+  documents: z.array(TABLES.documents).max(10000).default([]),
+  document_versions: z.array(TABLES.document_versions).max(100000).default([]),
   gym_exercises: z.array(TABLES.gym_exercises).max(10000).default([]),
   gym_templates: z.array(TABLES.gym_templates).max(10000).default([]),
   gym_workouts: z.array(TABLES.gym_workouts).max(100000).default([]),
@@ -272,10 +302,12 @@ export async function snapshotData(client) {
     if (JSON.stringify(Object.fromEntries(ledger.rows.map(row => [row.version, row.sha256]))) !== JSON.stringify(migrations)) {
       throw new Error('migration_mismatch');
     }
-    const payload = { format: 5, migrations };
+    const payload = { format: 6, migrations };
     for (const [table, schema] of Object.entries(TABLES)) {
       // Explicit column list in the schema's order, so the file does not depend on column order in the database.
-      payload[table] = (await client.query(`SELECT ${Object.keys(schema.shape).join(', ')} FROM public.${table} ORDER BY id`)).rows.map(plain);
+      const order = table === 'document_versions' ? 'document_id, version' : 'id';
+      payload[table] = (await client.query(`SELECT ${Object.keys(schema.shape).join(', ')} FROM public.${table} ORDER BY ${order}`))
+        .rows.map(plain);
     }
     const snapshot = packSnapshot(payload);
     await client.query('COMMIT');
@@ -309,8 +341,8 @@ export async function restoreData(client, snapshot) {
 
 // Permanently erases what the user already discarded (forgotten notes, cancelled tasks, archived
 // projects and courses with everything inside them; discarded gym workouts and sets, and archived
-// gym templates and exercises nothing kept uses) once it is older than `days`, plus expired
-// operational rows. With confirm = false everything runs and is rolled back: an exact preview.
+// gym templates and exercises nothing kept uses; archived documents with their versions) once it
+// is older than `days`, plus expired operational rows. With confirm = false everything runs and is rolled back: an exact preview.
 // Command-line arguments of the purge: `--days N` and `--confirm`, nothing else. Erasing needs an
 // explicit period, so a typo (`--day 90`, `--days=90`, an empty value) can never erase with a default.
 export function purgeArguments(args) {
@@ -339,8 +371,14 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
   const discardedWorkouts = "SELECT id FROM public.gym_workouts WHERE status = 'discarded' AND received_at < $1";
   const archivedTemplate = "t.status = 'archived' AND t.received_at < $1";
   const archivedExercise = "e.status = 'archived' AND e.received_at < $1";
+  const archivedDocuments = "SELECT id FROM public.documents WHERE status = 'archived' AND updated_at < $1";
   await client.query('BEGIN');
   try {
+    // Documents (D035): archived documents older than the period, with their versions (first: they
+    // point to the document). A document that is kept is never erased with its project or course:
+    // it only loses the link to what is being erased.
+    const documentVersionsErased = await count(`DELETE FROM public.document_versions WHERE document_id IN (${archivedDocuments})`);
+    const documentsErased = await count(`DELETE FROM public.documents WHERE id IN (${archivedDocuments})`);
     // A task or note inside an archived project (or course) that also belongs to a live course (or
     // project) is still in use: it only loses the link to what is being erased.
     const unlinked = {};
@@ -350,7 +388,11 @@ export async function purgeDiscarded(client, { days, confirm = false, now = new 
         + await count(`UPDATE public.${table} SET course_id = NULL WHERE course_id IN (${archivedCourses})
         AND project_id IS NOT NULL AND project_id NOT IN (${archivedProjects})`);
     }
+    unlinked.documents = await count(`UPDATE public.documents SET project_id = NULL WHERE project_id IN (${archivedProjects})`)
+      + await count(`UPDATE public.documents SET course_id = NULL WHERE course_id IN (${archivedCourses})`);
     const erased = {
+      documents: documentsErased,
+      document_versions: documentVersionsErased,
       notes: await count(`DELETE FROM public.notes WHERE (status = 'inactive' AND updated_at < $1)
         OR project_id IN (${archivedProjects}) OR course_id IN (${archivedCourses})`),
       tasks: await count(`DELETE FROM public.tasks WHERE (status = 'cancelled' AND updated_at < $1)
