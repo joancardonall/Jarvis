@@ -1,4 +1,4 @@
-// SQL for projects (listing and editing), tasks, notes, courses and the daily-summary ledger.
+// SQL for projects (listing and editing), tasks, notes, courses, documents and the daily-summary ledger.
 // Every statement filters by owner_id, takes the current time as a parameter (testable) and is a
 // single statement, so it is atomic without interactive transactions (the Neon HTTP driver has none).
 
@@ -169,6 +169,141 @@ export const LIST_COURSE_GROUPS = `
   WHERE owner_id = $1 AND course_id = ANY($2::uuid[]) AND status = 'active'
   ORDER BY CASE kind WHEN 'theory' THEN 0 WHEN 'seminar' THEN 1 WHEN 'lab' THEN 2 ELSE 3 END, label, id`;
 
+// Documents (D035, migration 008). Lists, searches, overviews and exports select metadata only:
+// `chars` is the length of the text, never the text itself.
+const documentMeta = (alias = '') => ['id', 'owner_id', 'project_id', 'course_id', 'kind', 'title', 'tags', 'status',
+  'version', 'created_at', 'updated_at', 'content_updated_at'].map(column => alias + column).join(', ') +
+  `, char_length(${alias}content) AS chars`;
+
+// Like CREATE_NOTE: the project or course must belong to the same owner (a document has at most
+// one), and a replay of an idempotency key changes nothing.
+export const CREATE_DOCUMENT = `
+  WITH replayed AS (
+    SELECT 1 FROM documents WHERE owner_id = $2::uuid AND idempotency_key = $9::text),
+  course AS (
+    SELECT 1 FROM courses WHERE id = $4::uuid AND owner_id = $2::uuid),
+  touched AS (
+    UPDATE projects SET last_activity_at = $11::timestamptz
+    WHERE id = $3::uuid AND owner_id = $2::uuid AND NOT EXISTS (SELECT 1 FROM replayed) RETURNING id)
+  INSERT INTO documents (id, owner_id, project_id, course_id, kind, title, content, tags,
+                         idempotency_key, request_hash, created_at, updated_at, content_updated_at)
+  SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::text, $8::text[],
+         $9::text, $10::text, $11::timestamptz, $11::timestamptz, $11::timestamptz
+  WHERE EXISTS (SELECT 1 FROM replayed)
+     OR (($3::uuid IS NULL OR EXISTS (SELECT 1 FROM touched))
+         AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM course)))
+  ON CONFLICT (owner_id, idempotency_key) DO UPDATE SET idempotency_key = documents.idempotency_key
+  RETURNING ${documentMeta()}, request_hash`;
+
+export const LIST_DOCUMENTS = `
+  SELECT ${documentMeta()} FROM documents
+  WHERE owner_id = $1 AND status = $2::text
+    AND ($3::uuid IS NULL OR project_id = $3::uuid)
+    AND ($4::uuid IS NULL OR course_id = $4::uuid)
+    AND ($5::text IS NULL OR kind = $5::text)
+    AND ($6::text IS NULL OR tags @> ARRAY[$6::text])
+  ORDER BY updated_at DESC, id
+  LIMIT $7`;
+
+// substr and char_length count characters (code points), so a slice never splits one.
+export const GET_DOCUMENT = `
+  SELECT ${documentMeta()}, substr(content, $3::integer + 1, $4::integer) AS content_slice,
+         char_length(content) AS total_chars
+  FROM documents WHERE owner_id = $1 AND id = $2`;
+export const GET_DOCUMENT_VERSION = `
+  SELECT version, title, created_at, substr(content, $4::integer + 1, $5::integer) AS content_slice,
+         char_length(content) AS total_chars
+  FROM document_versions WHERE owner_id = $1 AND document_id = $2 AND version = $3::integer`;
+export const LIST_DOCUMENT_VERSIONS = `
+  SELECT version, title, char_length(content) AS chars, created_at
+  FROM document_versions WHERE owner_id = $1 AND document_id = $2
+  ORDER BY version DESC
+  LIMIT $3`;
+
+// Full-text search with the 'simple' configuration and the expression of the GIN index of
+// migration 008. plainto_tsquery reads the user's text as plain words joined by AND: operators,
+// quotes or punctuation in it are never syntax, so it can neither fail nor change the query.
+// The snippet is cut to 300 characters here, so the whole text never leaves the database.
+export const SEARCH_DOCUMENTS = `
+  WITH search AS (SELECT plainto_tsquery('simple', $2::text) AS query)
+  SELECT ${documentMeta('d.')},
+         left(ts_headline('simple', d.content, search.query,
+           'StartSel="", StopSel="", MaxFragments=1, MaxWords=40, MinWords=15'), 300) AS snippet
+  FROM documents d, search
+  WHERE d.owner_id = $1 AND d.status = 'active'
+    AND to_tsvector('simple', d.title || ' ' || d.content) @@ search.query
+    AND ($3::uuid IS NULL OR d.project_id = $3::uuid)
+    AND ($4::uuid IS NULL OR d.course_id = $4::uuid)
+    AND ($5::text IS NULL OR d.kind = $5::text)
+  ORDER BY ts_rank(to_tsvector('simple', d.title || ' ' || d.content), search.query) DESC, d.updated_at DESC, d.id
+  LIMIT $6`;
+
+// Changes a document and saves the version it replaces in ONE statement, so both happen or
+// neither does. How concurrent changes are kept apart:
+// * `current` locks the row (FOR UPDATE). A second change of the same document waits until the
+//   first commits and then reads the row as the first left it (PostgreSQL's READ COMMITTED
+//   re-check). Two appends therefore both end up in the text, one after the other.
+// * $4 expected_version is compared with that freshly read version: of two replaces sent with the
+//   same expected_version exactly one matches; the other changes nothing (document_version_conflict).
+// * Only a real change of title or content saves a version and adds 1; tags, kind, status and
+//   links change the row without a new version.
+// * The resulting row must still be valid (length, a profile without links, links of the same
+//   owner); otherwise nothing is written and no row is returned.
+// $1 owner, $2 id, $3 now, $4 expected_version, $5 title, $6 content (replace), $7 append,
+// $8 restore_version, $9 tags, $10 kind, $11 status, $12/$13 set project, $14/$15 set course.
+export const UPDATE_DOCUMENT = `
+  WITH current AS (
+    SELECT * FROM documents WHERE owner_id = $1 AND id = $2 FOR UPDATE),
+  restored AS (
+    SELECT title, content FROM document_versions
+    WHERE owner_id = $1 AND document_id = $2 AND version = $8::integer),
+  proposed AS (
+    SELECT c.id, c.owner_id, c.version, c.title AS old_title, c.content AS old_content,
+           c.content_updated_at AS old_saved_at, c.project_id AS old_project_id,
+           COALESCE($5::text, r.title, c.title) AS title,
+           CASE WHEN $6::text IS NOT NULL THEN $6::text
+                WHEN $7::text IS NOT NULL THEN
+                  CASE WHEN c.content = '' THEN $7::text ELSE c.content || E'\\n\\n' || $7::text END
+                WHEN $8::integer IS NOT NULL THEN r.content
+                ELSE c.content END AS content,
+           COALESCE($10::text, c.kind) AS kind,
+           CASE WHEN $12::boolean THEN $13::uuid
+                WHEN $14::boolean AND $15::uuid IS NOT NULL THEN NULL ELSE c.project_id END AS project_id,
+           CASE WHEN $14::boolean THEN $15::uuid
+                WHEN $12::boolean AND $13::uuid IS NOT NULL THEN NULL ELSE c.course_id END AS course_id
+    FROM current c LEFT JOIN restored r ON true
+    WHERE ($4::integer IS NULL OR c.version = $4::integer)
+      AND ($8::integer IS NULL OR r.content IS NOT NULL)),
+  checked AS (
+    SELECT p.*, (p.title IS DISTINCT FROM p.old_title OR p.content IS DISTINCT FROM p.old_content) AS text_changed
+    FROM proposed p
+    WHERE char_length(p.content) <= 100000
+      AND (p.kind <> 'profile' OR (p.project_id IS NULL AND p.course_id IS NULL))
+      AND (NOT $12::boolean OR $13::uuid IS NULL
+           OR EXISTS (SELECT 1 FROM projects WHERE id = $13::uuid AND owner_id = $1))
+      AND (NOT $14::boolean OR $15::uuid IS NULL
+           OR EXISTS (SELECT 1 FROM courses WHERE id = $15::uuid AND owner_id = $1))),
+  saved AS (
+    INSERT INTO document_versions (document_id, owner_id, version, title, content, created_at)
+    SELECT id, owner_id, version, old_title, old_content, old_saved_at FROM checked WHERE text_changed),
+  updated AS (
+    UPDATE documents d
+    SET title = k.title, content = k.content, kind = k.kind, project_id = k.project_id, course_id = k.course_id,
+        tags = COALESCE($9::text[], d.tags), status = COALESCE($11::text, d.status),
+        version = k.version + CASE WHEN k.text_changed THEN 1 ELSE 0 END,
+        content_updated_at = CASE WHEN k.text_changed THEN $3::timestamptz ELSE d.content_updated_at END,
+        updated_at = $3::timestamptz
+    FROM checked k
+    WHERE d.owner_id = $1 AND d.id = k.id
+    RETURNING ${documentMeta('d.')}),
+  touched AS (
+    UPDATE projects SET last_activity_at = $3::timestamptz
+    WHERE owner_id = $1 AND EXISTS (SELECT 1 FROM updated)
+      AND id IN (SELECT project_id FROM updated UNION SELECT old_project_id FROM checked))
+  SELECT * FROM updated`;
+
+export const EXPORT_DOCUMENTS = `SELECT ${documentMeta()} FROM documents WHERE owner_id = $1 ORDER BY created_at, id LIMIT $2`;
+
 // Export: every row of the owner in one table, oldest first. Table names are fixed constants.
 export const EXPORT_TABLES = ['projects', 'tasks', 'notes', 'courses', 'course_groups'];
 export const exportQuery = table => `SELECT * FROM ${table} WHERE owner_id = $1 ORDER BY created_at, id LIMIT $2`;
@@ -247,6 +382,30 @@ export function domainOperations(run) {
         group.teacher ?? null, group.schedule ?? null, group.location ?? null, group.status ?? null, now]))[0];
     },
     listCourseGroups(owner, courseIds) { return query(LIST_COURSE_GROUPS, [owner, courseIds]); },
+    async createDocument(document, now) {
+      return (await query(CREATE_DOCUMENT, [document.id, document.owner_id, document.project_id, document.course_id,
+        document.kind, document.title, document.content, document.tags, document.idempotency_key, document.request_hash, now]))[0];
+    },
+    listDocuments(owner, { project_id, course_id, kind, tag, status, limit }) {
+      return query(LIST_DOCUMENTS, [owner, status, project_id, course_id, kind, tag, limit]);
+    },
+    async getDocument(owner, id, { offset, max_chars }) {
+      return (await query(GET_DOCUMENT, [owner, id, offset, max_chars]))[0];
+    },
+    async getDocumentVersion(owner, id, version, { offset, max_chars }) {
+      return (await query(GET_DOCUMENT_VERSION, [owner, id, version, offset, max_chars]))[0];
+    },
+    listDocumentVersions(owner, id, limit) { return query(LIST_DOCUMENT_VERSIONS, [owner, id, limit]); },
+    searchDocuments(owner, { query: search, project_id, course_id, kind, limit }) {
+      return query(SEARCH_DOCUMENTS, [owner, search, project_id, course_id, kind, limit]);
+    },
+    async updateDocument(owner, id, changes, expectedVersion, now) {
+      return (await query(UPDATE_DOCUMENT, [owner, id, now, expectedVersion, changes.title ?? null,
+        changes.content ?? null, changes.append ?? null, changes.restore_version ?? null, changes.tags ?? null,
+        changes.kind ?? null, changes.status ?? null, has(changes, 'project_id'), changes.project_id ?? null,
+        has(changes, 'course_id'), changes.course_id ?? null]))[0];
+    },
+    exportDocuments(owner, limit) { return query(EXPORT_DOCUMENTS, [owner, limit]); },
     exportTable(owner, table, limit) {
       if (!EXPORT_TABLES.includes(table)) throw new Error('unknown_table');
       return query(exportQuery(table), [owner, limit]);

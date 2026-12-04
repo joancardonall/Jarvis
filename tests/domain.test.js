@@ -27,7 +27,7 @@ test('a new conversation can find, resume and change a project without knowing a
   const first = await api.connect();
   let bikeId;
   try {
-    assert.equal((await first.listTools()).tools.length, 26);
+    assert.equal((await first.listTools()).tools.length, 32);
     const bike = await call(first, 'create_project', { name: 'Muntar la bici', description: 'Comparar rodes i transmissió' });
     bikeId = bike.id;
     assert.equal(bike.priority, 'normal');
@@ -625,4 +625,12 @@ test('very long messages are cut to fit Telegram', async () => {
   await sendTelegram(telegramSettings(telegramEnv), 'x'.repeat(3899) + '🚲'.repeat(50), bot.fetchUpstream);
   assert.equal(bot.calls[1].body.text.isWellFormed(), true);
   assert.equal(Array.from(bot.calls[1].body.text).length, 3902);
+});
+
+test('in-memory storage simulator follows the shared documents scenario', async () => {
+  const { exerciseDocumentStorage } = await import('./document-storage.js');
+  const repository = memoryRepository();
+  const createProject = (owner, name) => repository.create({ id: crypto.randomUUID(), owner_id: owner,
+    name, description: '', idempotency_key: null, request_hash: 'a'.repeat(64) });
+  await exerciseDocumentStorage(repository, createProject, ownerA, ownerB);
 });

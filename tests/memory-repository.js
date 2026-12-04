@@ -9,6 +9,8 @@ export function memoryRepository() {
   const courses = [];
   const groups = [];
   const summaries = new Map();
+  const documents = [];
+  const versions = [];
   const contains = (value, query) => value.toLowerCase().includes(query.toLowerCase());
   const touch = (owner, projectId, now) => {
     const project = projectId && rows.get(projectId);
@@ -28,12 +30,18 @@ export function memoryRepository() {
     return row;
   };
   const time = value => new Date(value).getTime();
+  const chars = value => Array.from(value).length;
+  const sliceChars = (value, offset, max) => Array.from(value).slice(offset, offset + max).join('');
+  const words = value => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const ownDocument = (owner, id) => documents.find(row => row.id === id && row.owner_id === owner);
+  // Metadata only, as the SQL selects it: the text stays inside the store.
+  const documentMeta = ({ content, idempotency_key: _key, ...meta }) => ({ ...meta, tags: [...meta.tags], chars: chars(content) });
   const store = (grant, tokens) => Object.assign(grant, {
     access_hash: tokens.access_hash, access_expires_at: tokens.access_expires_at,
     refresh_hash: tokens.refresh_hash, refresh_expires_at: tokens.refresh_expires_at });
   return {
     ...memoryGym(),
-    rows, grants, tasks, notes, summaries, courses, groups,
+    rows, grants, tasks, notes, summaries, courses, groups, documents, versions,
     // Mirrors the conditions of the SQL statements in src/repository.js.
     async createGrant(grant) {
       if (grants.some(existing => existing.code_hash === grant.code_hash)) throw new Error('duplicate');
@@ -206,6 +214,92 @@ export function memoryRepository() {
       return groups
         .filter(group => group.owner_id === owner && courseIds.includes(group.course_id) && group.status === 'active')
         .sort((a, b) => rank[a.kind] - rank[b.kind] || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+    },
+    // Documents: mirrors the SQL of src/domain-repository.js (D035). Lengths and slices count
+    // characters (code points), like PostgreSQL's char_length and substr.
+    async createDocument(document, now) {
+      const existing = document.idempotency_key && documents.find(candidate =>
+        candidate.owner_id === document.owner_id && candidate.idempotency_key === document.idempotency_key);
+      if (existing) return documentMeta(existing);
+      if (document.project_id && rows.get(document.project_id)?.owner_id !== document.owner_id) return undefined;
+      if (document.course_id && !ownCourse(document.owner_id, document.course_id)) return undefined;
+      touch(document.owner_id, document.project_id, now);
+      const row = { ...document, tags: [...document.tags], status: 'active', version: 1, created_at: now, updated_at: now,
+        content_updated_at: now };
+      documents.push(row);
+      return documentMeta(row);
+    },
+    async listDocuments(owner, { project_id, course_id, kind, tag, status, limit }) {
+      return documents
+        .filter(row => row.owner_id === owner && row.status === status && (project_id === null || row.project_id === project_id) &&
+          (course_id === null || row.course_id === course_id) && (kind === null || row.kind === kind) &&
+          (tag === null || row.tags.includes(tag)))
+        .sort((a, b) => time(b.updated_at) - time(a.updated_at) || a.id.localeCompare(b.id))
+        .slice(0, limit).map(documentMeta);
+    },
+    async getDocument(owner, id, { offset, max_chars }) {
+      const row = ownDocument(owner, id);
+      return row && { ...documentMeta(row), content_slice: sliceChars(row.content, offset, max_chars),
+        total_chars: chars(row.content) };
+    },
+    async getDocumentVersion(owner, id, version, { offset, max_chars }) {
+      const row = versions.find(item => item.owner_id === owner && item.document_id === id && item.version === version);
+      return row && { version: row.version, title: row.title, created_at: row.created_at,
+        content_slice: sliceChars(row.content, offset, max_chars), total_chars: chars(row.content) };
+    },
+    async listDocumentVersions(owner, id, limit) {
+      return versions.filter(item => item.owner_id === owner && item.document_id === id)
+        .sort((a, b) => b.version - a.version).slice(0, limit)
+        .map(item => ({ version: item.version, title: item.title, chars: chars(item.content), created_at: item.created_at }));
+    },
+    // "All words present, case-insensitive", like plainto_tsquery with the 'simple' configuration.
+    // Results are ordered by date only (PostgreSQL also ranks them), so tests compare sets.
+    async searchDocuments(owner, { query, project_id, course_id, kind, limit }) {
+      const wanted = words(query);
+      return documents
+        .filter(row => row.owner_id === owner && row.status === 'active' && wanted.length > 0 &&
+          (project_id === null || row.project_id === project_id) && (course_id === null || row.course_id === course_id) &&
+          (kind === null || row.kind === kind) && wanted.every(word => words(`${row.title} ${row.content}`).includes(word)))
+        .sort((a, b) => time(b.updated_at) - time(a.updated_at) || a.id.localeCompare(b.id))
+        .slice(0, limit)
+        .map(row => {
+          const at = Math.max(0, row.content.toLowerCase().indexOf(wanted[0]));
+          const start = Math.max(0, chars(row.content.slice(0, at)) - 40);
+          return { ...documentMeta(row), snippet: sliceChars(row.content, start, 300) };
+        });
+    },
+    async updateDocument(owner, id, changes, expectedVersion, now) {
+      const row = ownDocument(owner, id);
+      if (!row || (expectedVersion !== null && row.version !== expectedVersion)) return undefined;
+      const restored = changes.restore_version === undefined ? undefined
+        : versions.find(item => item.document_id === id && item.owner_id === owner && item.version === changes.restore_version);
+      if (changes.restore_version !== undefined && !restored) return undefined;
+      const title = changes.title ?? restored?.title ?? row.title;
+      const content = changes.content ?? (changes.append !== undefined
+        ? (row.content === '' ? changes.append : `${row.content}\n\n${changes.append}`) : restored?.content ?? row.content);
+      const kind = changes.kind ?? row.kind;
+      const setProject = Object.hasOwn(changes, 'project_id');
+      const setCourse = Object.hasOwn(changes, 'course_id');
+      const project = setProject ? changes.project_id : setCourse && changes.course_id ? null : row.project_id;
+      const course = setCourse ? changes.course_id : setProject && changes.project_id ? null : row.course_id;
+      if (chars(content) > 100000 || (kind === 'profile' && (project || course))) return undefined;
+      if (setProject && changes.project_id && rows.get(changes.project_id)?.owner_id !== owner) return undefined;
+      if (setCourse && changes.course_id && !ownCourse(owner, changes.course_id)) return undefined;
+      const textChanged = title !== row.title || content !== row.content;
+      if (textChanged) {
+        versions.push({ document_id: id, owner_id: owner, version: row.version, title: row.title, content: row.content,
+          created_at: row.content_updated_at });
+      }
+      touch(owner, row.project_id, now);
+      Object.assign(row, { title, content, kind, project_id: project, course_id: course, tags: changes.tags ?? row.tags,
+        status: changes.status ?? row.status, version: row.version + (textChanged ? 1 : 0),
+        content_updated_at: textChanged ? now : row.content_updated_at, updated_at: now });
+      touch(owner, row.project_id, now);
+      return documentMeta(row);
+    },
+    async exportDocuments(owner, limit) {
+      return documents.filter(row => row.owner_id === owner)
+        .sort((a, b) => time(a.created_at) - time(b.created_at) || a.id.localeCompare(b.id)).slice(0, limit).map(documentMeta);
     },
     async exportTable(owner, table, limit) {
       const source = { projects: [...rows.values()], tasks, notes, courses, course_groups: groups }[table];
