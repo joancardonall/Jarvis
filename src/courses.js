@@ -3,6 +3,7 @@ import { AppError } from './errors.js';
 import { digest } from './projects.js';
 import { taskView } from './tasks.js';
 import { noteView } from './notes.js';
+import { OVERVIEW_DOCUMENTS, documentView } from './documents.js';
 import { idempotencyKey, instantView, limit, parse, requiredText, searchText, text, uuid } from './validation.js';
 
 // University model: a course (assignatura) and its groups. Deliverables are tasks with a
@@ -92,17 +93,21 @@ export function createCourseService(repository, clock = Date.now) {
       if (!row) throw new AppError(404, 'course_not_found');
       return groupView(row);
     },
-    // Everything about one course: groups and teachers, open deliverables and notes.
+    // Everything about one course: groups and teachers, open deliverables, notes and the titles of
+    // its active documents (up to 50; their text is read with get_document).
     async overview(owner, input) {
       const row = await find(owner, input);
-      const [[course], tasks, notes] = await Promise.all([
+      const [[course], tasks, notes, documents] = await Promise.all([
         withGroups(owner, [row]),
         repository.listTasks(owner, { project_id: null, course_id: row.id, status: 'open', due_before: null, limit: 101 }),
         repository.searchNotes(owner, { query: null, kind: null, project_id: null, course_id: row.id, include_inactive: false, limit: 101,
           exclude_updates: true }),
+        repository.listDocuments(owner, { project_id: null, course_id: row.id, kind: null, tag: null, status: 'active',
+          limit: OVERVIEW_DOCUMENTS + 1 }),
       ]);
       return { course, open_tasks: tasks.slice(0, 100).map(taskView), notes: notes.slice(0, 100).map(noteView),
-        truncated: tasks.length > 100 || notes.length > 100 };
+        documents: documents.slice(0, OVERVIEW_DOCUMENTS).map(documentView),
+        truncated: tasks.length > 100 || notes.length > 100 || documents.length > OVERVIEW_DOCUMENTS };
     },
   };
 }

@@ -209,7 +209,8 @@ test('HTTP: sync and changes routes, body limits only raised for sync', async ()
   const padding = 'x'.repeat(20 * 1024);
   assert.equal((await api.request('/api/v1/projects', { body: { name: 'Synthetic', description: padding } })).status, 413);
   assert.equal((await api.request('/api/v1/tasks', { body: { title: padding } })).status, 413);
-  assert.equal((await api.request('/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'ping', padding } })).status, 413);
+  // /mcp accepts up to 512 KiB (a whole document, D035) and refuses more; tests/documents.test.js covers it.
+  assert.equal((await api.request('/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'ping', padding: 'x'.repeat(512 * 1024) } })).status, 413);
   assert.equal((await api.request('/oauth/register', { body: { redirect_uris: [], padding } })).status, 413);
   // Over 256 KiB, sync refuses too, before parsing.
   const huge = await api.request('/api/v1/gym/sync', { body: { exercises: [], padding: 'x'.repeat(256 * 1024) } });
@@ -332,7 +333,12 @@ test('G4: a gym token works only on /api/v1/gym/*, keeps its audience on refresh
       ['/api/v1/tasks', 'GET'], ['/api/v1/notes', 'GET'], ['/api/v1/courses', 'GET'], ['/api/v1/daily-summary', 'GET'],
       ['/api/v1/daily-summary/send', 'POST', {}], ['/api/v1/unknown', 'GET'], ['/api/v1/gym', 'GET'],
       ['/api/v1/gym/../projects', 'GET'], ['/api/v1/gym/%2e%2e/export', 'GET'], ['/api/v1/gym%2F..%2Fexport', 'GET'],
-      ['/api/v1/gymnastics/sync', 'GET'], ['/api/v2/gym/changes', 'GET']]) {
+      ['/api/v1/gymnastics/sync', 'GET'], ['/api/v2/gym/changes', 'GET'],
+      // Documents (D035): no route and no MCP tool for a gym token.
+      ['/api/v1/documents', 'GET'], ['/api/v1/documents', 'POST', { title: 'Synthetic', content: 'x', kind: 'note' }],
+      ['/api/v1/documents/search?query=synthetic', 'GET'], [`/api/v1/documents/${crypto.randomUUID()}`, 'GET'],
+      [`/api/v1/documents/${crypto.randomUUID()}`, 'PATCH', { append: 'x' }], [`/api/v1/documents/${crypto.randomUUID()}/versions`, 'GET'],
+      ['/mcp', 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'jarvis.list_documents', arguments: {} } }]]) {
       const response = await call(app, path, credential, { method, body });
       assert.equal(response.status, 403, `${method} ${path}`);
       assert.deepEqual(await response.json(), { error: 'insufficient_scope' });
@@ -340,6 +346,7 @@ test('G4: a gym token works only on /api/v1/gym/*, keeps its audience on refresh
   };
   await limited(gym.tokens.access_token);
   assert.equal(app.repository.rows.size, 0); // nothing outside the gym data was written
+  assert.equal(app.repository.documents.length, 0);
 
   // Refresh: the new tokens belong to the same connection, still limited.
   const renew = refresh => app.send('/oauth/token', form({ grant_type: 'refresh_token', refresh_token: refresh, client_id: gym.clientId }));
