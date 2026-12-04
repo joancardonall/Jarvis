@@ -332,3 +332,107 @@ test('real PostgreSQL: migration 006 on existing data; gym sync follows the shar
     await admin.end();
   }
 });
+
+test('real PostgreSQL: migration 008 on existing data; documents follow the shared scenario; constraints, atomic versions and concurrency', async () => {
+  const { exerciseDocumentStorage } = await import('./document-storage.js');
+  const { createDocumentService } = await import('../src/documents.js');
+  const admin = new Pool({ connectionString: target });
+  const schema = 'jarvis_test_' + crypto.randomUUID().replaceAll('-', '');
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new Pool({ connectionString: target, options: `-c search_path=${schema}`, max: 12 });
+  const run = async (text, values) => (await pool.query(text, values)).rows;
+  const sql = name => readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
+  try {
+    for (const name of ['001_projects.sql', '002_oauth_grants.sql', '003_tasks_notes_summary.sql', '004_courses.sql',
+      '005_working_memory.sql', '006_gym.sql', '007_gym_sync_epoch.sql']) await pool.query(await sql(name));
+    // Data saved before 008 is untouched by it, and can be linked to documents afterwards.
+    const legacy = (await run(CREATE_PROJECT, [crypto.randomUUID(), ownerA, 'Legacy project', 'Before 008', null, 'a'.repeat(64)]))[0];
+    await pool.query(`INSERT INTO notes (id, owner_id, project_id, kind, content, request_hash)
+      VALUES ($1, $2, $3, 'fact', 'Legacy note', $4)`, [crypto.randomUUID(), ownerA, legacy.id, 'a'.repeat(64)]);
+    await pool.query(await sql('008_documents.sql'));
+    assert.deepEqual((await pool.query('SELECT name, description FROM projects')).rows, [{ name: 'Legacy project', description: 'Before 008' }]);
+    assert.equal((await pool.query("SELECT count(*) FROM notes WHERE content = 'Legacy note'")).rows[0].count, '1');
+    assert.equal((await pool.query('SELECT count(*) FROM documents')).rows[0].count, '0');
+
+    const storage = { ...domainOperations(run), get: async (owner, id) => (await run(GET_PROJECT, [owner, id]))[0] };
+    const createProject = async (owner, name) => (await run(CREATE_PROJECT, [crypto.randomUUID(), owner, name, '', null, 'a'.repeat(64)]))[0];
+    const { profile, sheet, project } = await exerciseDocumentStorage(storage, createProject, ownerA, ownerB);
+    const service = createDocumentService(storage);
+    const linked = await service.create(ownerA, { kind: 'reference', title: 'Linked to legacy', content: 'x', project_id: legacy.id });
+    assert.equal(linked.project_id, legacy.id);
+
+    // The search condition is exactly the expression of the GIN index of the migration, so
+    // PostgreSQL can answer it from the index (shown with the table scan disabled).
+    const { SEARCH_DOCUMENTS } = await import('../src/domain-repository.js');
+    const condition = "to_tsvector('simple', d.title || ' ' || d.content) @@ search.query";
+    assert.ok(SEARCH_DOCUMENTS.includes(condition));
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_seqscan = off');
+      const plan = (await client.query(`EXPLAIN WITH search AS (SELECT plainto_tsquery('simple', $1::text) AS query)
+        SELECT d.id FROM documents d, search WHERE ${condition}`, ['bicicleta'])).rows.map(row => row['QUERY PLAN']).join('\n');
+      assert.match(plan, /documents_search/);
+      await client.query('ROLLBACK');
+    } finally { client.release(); }
+
+    // The database itself refuses what the validation refuses, whatever the application does.
+    const insert = (fields = {}) => {
+      const row = { id: crypto.randomUUID(), owner_id: ownerA, project_id: null, course_id: null, kind: 'note', title: 'T',
+        content: '', tags: [], request_hash: 'a'.repeat(64), ...fields };
+      return pool.query(`INSERT INTO documents (id, owner_id, project_id, course_id, kind, title, content, tags, request_hash)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, Object.values(row));
+    };
+    const foreignProject = await createProject(ownerB, 'Foreign constraint project');
+    const course = (await pool.query('SELECT id FROM courses WHERE owner_id = $1 LIMIT 1', [ownerA])).rows[0].id;
+    for (const [fields, code] of [
+      [{ kind: 'diary' }, '23514'], [{ title: '  ' }, '23514'], [{ title: 'Two\nlines' }, '23514'], [{ title: 'x'.repeat(201) }, '22001'],
+      [{ content: 'x'.repeat(100001) }, '23514'], [{ tags: ['UPPER'] }, '23514'], [{ tags: ['with space'] }, '23514'],
+      [{ tags: [''] }, '23514'], [{ tags: ['x'.repeat(41)] }, '23514'], [{ tags: Array.from({ length: 11 }, (_, i) => `t${i}`) }, '23514'],
+      [{ tags: ['a', null] }, '23514'], [{ tags: ['a,b'] }, '23514'],
+      [{ kind: 'profile', project_id: project.id }, '23514'], [{ project_id: project.id, course_id: course }, '23514'],
+      [{ project_id: foreignProject.id }, '23503'], [{ request_hash: 'bad' }, '23514'],
+    ]) await assert.rejects(insert(fields), { code }, JSON.stringify(fields).slice(0, 80));
+    assert.equal((await insert({ content: '😀'.repeat(100000), tags: Array.from({ length: 10 }, (_, i) => `t-${i}`) })).rowCount, 1);
+    for (const [query, code] of [
+      ["UPDATE documents SET status = 'deleted'", '23514'], ['UPDATE documents SET version = 0', '23514'],
+      ['UPDATE documents SET owner_id = NULL', '23502'],
+      ["INSERT INTO document_versions (document_id, owner_id, version, title, content, created_at) SELECT id, owner_id, 0, title, content, now() FROM documents LIMIT 1", '23514'],
+      [`INSERT INTO document_versions (document_id, owner_id, version, title, content, created_at) SELECT id, '${ownerB}', 99, title, content, now() FROM documents WHERE owner_id = '${ownerA}' LIMIT 1`, '23503'],
+      ["INSERT INTO document_versions (document_id, owner_id, version, title, content, created_at) SELECT document_id, owner_id, version, title, content, now() FROM document_versions LIMIT 1", '23505'],
+    ]) await assert.rejects(pool.query(query), { code }, query);
+
+    // Version and change are one statement: if saving the version fails, the document is unchanged.
+    const { UPDATE_DOCUMENT } = await import('../src/domain-repository.js');
+    const before = (await pool.query('SELECT version, content FROM documents WHERE id = $1', [profile.id])).rows[0];
+    await pool.query(`INSERT INTO document_versions (document_id, owner_id, version, title, content, created_at)
+      VALUES ($1, $2, $3, 'Planted', '', now())`, [profile.id, ownerA, before.version]);
+    await assert.rejects(pool.query(UPDATE_DOCUMENT, [ownerA, profile.id, new Date().toISOString(), null, null, null, 'Lost append',
+      null, null, null, null, false, null, false, null]), { code: '23505' });
+    assert.deepEqual((await pool.query('SELECT version, content FROM documents WHERE id = $1', [profile.id])).rows[0], before);
+    await pool.query('DELETE FROM document_versions WHERE document_id = $1 AND title = $2', [profile.id, 'Planted']);
+
+    // Ten simultaneous replaces with the same expected version: exactly one wins, nine conflict.
+    const current = (await service.get(ownerA, { document_id: sheet.id, max_chars: 1 })).version;
+    const replaces = await Promise.allSettled(Array.from({ length: 10 }, (_, index) =>
+      service.update(ownerA, { document_id: sheet.id, content: `Concurrent text ${index}`, expected_version: current })));
+    assert.equal(replaces.filter(result => result.status === 'fulfilled').length, 1);
+    assert.ok(replaces.filter(result => result.status === 'rejected')
+      .every(result => result.reason.code === 'document_version_conflict'), JSON.stringify(replaces.map(r => r.reason?.code)));
+    const winner = replaces.find(result => result.status === 'fulfilled').value;
+    assert.equal(winner.version, current + 1);
+    // Ten simultaneous appends: all of them end up in the text, each one saving one version.
+    const appends = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+      service.update(ownerA, { document_id: sheet.id, append: `Part ${index}` })));
+    assert.deepEqual(appends.map(row => row.version).sort((a, b) => a - b), Array.from({ length: 10 }, (_, i) => current + 2 + i));
+    const text = (await service.get(ownerA, { document_id: sheet.id })).content;
+    for (let index = 0; index < 10; index += 1) assert.ok(text.includes(`Part ${index}`), `Part ${index}`);
+    const versions = await service.versions(ownerA, { document_id: sheet.id, limit: 200 });
+    assert.equal(versions.current_version, current + 11);
+    assert.deepEqual(versions.versions.map(row => row.version), Array.from({ length: current + 10 }, (_, i) => current + 10 - i));
+  } finally {
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  }
+});

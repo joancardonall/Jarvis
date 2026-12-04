@@ -19,6 +19,15 @@ const storable = value => !value.includes('\u0000') && value.isWellFormed();
 export const text = max => z.string().max(max).refine(storable);
 export const requiredText = max => z.string().min(1).max(max).refine(value => storable(value) && value.trim().length > 0);
 export const searchText = z.string().min(1).max(100).refine(storable);
+// Characters as PostgreSQL's char_length counts them (code points): an emoji is one character,
+// although JavaScript's .length counts it as two UTF-16 units.
+export function countChars(value) {
+  let count = 0;
+  for (const _ of value) count += 1;
+  return count;
+}
+// Long text measured in characters (code points), for documents of up to 100,000 characters.
+export const longText = max => z.string().refine(value => storable(value) && countChars(value) <= max);
 
 // Calendar date "YYYY-MM-DD" (no time, no time zone): a due date means "that day in Madrid".
 // Impossible dates such as 2026-02-30 are rejected instead of silently rolling over.
