@@ -31,9 +31,8 @@ des del 2026-11-25 i fusionades a main el mateix dia: migració 004 aplicada a N
 publicat amb 19 eines. La política de dades està **aprovada** (2026-11-25): dades reals només
 dins dels límits de D027. **Pendent:** provar la resta d'eines noves des dels clients reals.
 
-**Documents llargs dins de Jarvis (D035, [DOCUMENTS](DOCUMENTS.md)):** implementats, verificats
-en local i fusionats a main el 2026-12-04; **pendent** aplicar la migració 008, desplegar, pujar
-la Skill i provar-ho amb Claude.
+**Documents llargs dins de Jarvis (D035, [DOCUMENTS](DOCUMENTS.md)):** **desplegats** el
+2026-12-04 (migració 008 aplicada a Neon); **pendent** pujar la Skill i provar-ho amb Claude.
 
 Ordre dels increments que queden (prioritat indicada per l'usuari el 2026-12-02: la primera
 funcionalitat d'ús real és l'**entrenador personal**):

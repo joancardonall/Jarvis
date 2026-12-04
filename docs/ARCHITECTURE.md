@@ -17,12 +17,12 @@ l'estructura, no certifica desplegament.
 - **Desplegat el 2026-12-02 (D033):** entrenador personal amb dades de Garmin en directe
   (`src/garmin.js`, quatre eines de lectura, 23 eines en aquell moment). Disseny a
   [COACH](COACH.md).
-- **Implementat i verificat en local, NO desplegat (D034, `feat/gym-app`):** l'app de gimnàs
+- **Desplegat el 2026-12-02 (D034):** l'app de gimnàs
   (`apps/gym/`), servida pel mateix Worker a `/gym/`, la sincronització (`src/gym.js`,
   `src/gym-repository.js`, rutes `/api/v1/gym/*`), les migracions 006 i 007, els tokens
   limitats a l'app i tres eines d'entrenador (26 eines en total). Document principal:
   [GYM_APP](GYM_APP.md).
-- **Implementat a `feat/documents` amb proves locals, NO desplegat (D035):** documents llargs en
+- **Desplegat el 2026-12-04, pendent de provar amb Claude (D035):** documents llargs en
   Markdown amb historial de versions (`src/documents.js`, migració 008, rutes
   `/api/v1/documents`, sis eines: 32 en total). Document principal: [DOCUMENTS](DOCUMENTS.md).
 - **Pendent:** que els clients Claude reals provin la resta d'eines; Telegram no està
@@ -77,7 +77,7 @@ configurats. Garmin (D033) només es **llegeix**, quan Claude ho demana, i el re
 - `src/api.js`: adaptador HTTP de les rutes `/api/v1/…` cap als serveis.
 - `src/mcp.js`: servidor i transport oficial; registre de les 32 eines sobre els mateixos serveis
   (13 de D023–D026, 6 de D027–D028, 4 de Garmin de D033 i 3 d'entrenament del gimnàs de D034,
-  desplegades; 6 de documents de D035, no desplegades). Des de D031 envia les
+  i 6 de documents de D035, totes desplegades). Des de D031 envia les
   `instructions` de `src/guide.js` en connectar i cada descripció comença pel seu disparador
   («Use when…»).
 - `src/guide.js` (D031): el text que diu al model quan llegir i quan desar a Jarvis. Es repeteix

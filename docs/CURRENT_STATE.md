@@ -20,9 +20,8 @@ connexió amb Claude Code, ara disponible; només dades fictícies i pla Free.
 
 ## Resum en una frase
 
-**Implementat i fusionat a main el 2026-12-04, NO migrat ni desplegat (D035):** documents llargs
-en Markdown dins de Jarvis (6 eines noves, 32 al codi; el Worker publicat en continua tenint 26).
-**No s'ha de desplegar `main` sense aplicar abans la migració 008**; vegeu la secció de D035.
+**Desplegat el 2026-12-04, pendent de provar amb Claude (D035):** documents llargs en Markdown
+dins de Jarvis (6 eines noves, 32 en total; migració 008 aplicada a Neon).
 **Desplegat el 2026-12-02, prova a l'iPhone pendent (D034):** app de gimnàs (`/gym/`),
 sincronització, tokens limitats, tres eines d'entrenador (26 eines en total) i historial de Hevy
 importat (189 entrenaments); vegeu la secció «App de gimnàs (D034)» d'aquest document.
@@ -39,7 +38,7 @@ i gestió de connexions (D027–D028). La política de dades (D027) està aprova
 **Dades a Neon (comprovat el 2026-12-02):** només files de prova; encara no hi ha cap dada
 personal real (vegeu [Inventari de Neon](#inventari-de-neon--2026-12-02)).
 
-## Documents llargs (D035) — implementat i verificat en local; migració 008 i desplegament pendents
+## Documents llargs (D035) — migrat i desplegat el 2026-12-04; prova amb Claude pendent
 
 Aprovat per l'usuari el 2026-12-04 («aprovat, implementa-ho… fes push i merge»). Branca
 `feat/documents`, fusionada a main. Contracte a [DOCUMENTS](DOCUMENTS.md), decisió a
@@ -77,21 +76,31 @@ l'agent orquestrador, no només del subagent):**
 | `npm run test:worker` | 1/1 en workerd, 32 eines |
 | `npm run check`, `npm run build` | Correctes |
 
-**Fet a Neon:** només una còpia de seguretat prèvia amb el codi desplegat
-(`backups/jarvis-2026-12-04T09-41-08-566Z.json`, format 5).
+**Posada en marxa (2026-12-04)**, executada per l'agent amb l'ordre explícita de l'usuari («migra
+Neon i desplega»); un primer intent sense aquesta ordre el va bloquejar el sistema de permisos:
+- Còpia prèvia amb el codi anterior: `backups/jarvis-2026-12-04T09-41-08-566Z.json` (format 5).
+- `npm run db:migrate`: *Migrations 001-008 and runtime table grants verified.*
+  `npm run db:verify`: *Runtime connection and minimum permissions verified.*
+- Còpia posterior, format 6: `backups/jarvis-2026-12-04T09-43-37-075Z.json`.
+- Neon (consulta de només lectura): registre 001–008; PostgreSQL 18.7; `lc_ctype` `C.UTF-8`, i
+  `MÚSICA` troba `música`; 0 documents i 0 versions.
+- `npm test` 179/179 i `test:worker` 1/1 llegits; després, en una ordre a part, `wrangler deploy`:
+  versió **`97b1eacb-7ea3-4f8d-993f-f2cc05e28c7d`**. Versió anterior (per desfer):
+  `b882afad-4087-48c6-9af6-e85cb2d0686c`.
+- Des de fora, sense credencials: `/health` i `/gym/` 200; `/mcp`, `/api/v1/documents` i la cerca
+  401; un `POST` de 400 KB sense token rep 401 (s'autentica abans de llegir el cos).
+- **Crida real autenticada** (connector de claude.ai de la sessió de l'agent, Worker publicat i
+  driver HTTP de Neon): `get_project_overview` d'un projecte retorna `"documents": []`; el codi
+  nou llegeix la taula nova.
 
-**No fet ni verificat:**
-- **Migració 008 a Neon i desplegament.** L'agent va intentar migrar i el sistema de permisos ho
-  va bloquejar (acció sobre la base de dades real sense una ordre explícita de l'usuari). El Worker
-  publicat continua sent el de D034 (26 eines) i funciona igual que abans.
-- El driver HTTP de Neon amb les consultes noves i `dev:verify-neon` ampliat (no executat).
-- Si `MÚSICA` troba `música` a Neon (depèn de la configuració regional de la BD).
-- El comportament de Claude amb les regles noves; la Skill nova no està pujada.
+**No verificat:**
+- Les sis eines de documents des d'un client real (la sessió de l'agent encara tenia la llista
+  d'eines antiga): crear, llegir per trams, cercar, modificar i versions contra Neon.
+  `dev:verify-neon` ampliat no s'ha executat.
+- El comportament de Claude amb les regles noves.
 
-**Avís:** `main` ja conté el codi de D035. **Desplegar `main` sense la migració 008 trencaria els
-resums de projecte i les eines de documents.** Ordre obligatori, a
-[DEVELOPMENT](DEVELOPMENT.md#documents-llargs--d035): còpia, `db:migrate`, `db:verify`, proves,
-deploy en una ordre separada, Skill.
+**Pendent de l'usuari:** tornar a pujar la Skill de `main`, obrir un xat nou i provar («crea un
+document de perfil sobre mi», «què tens apuntat de…?»).
 
 ## Prioritat de producte (indicada per l'usuari el 2026-12-02)
 

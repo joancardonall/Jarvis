@@ -12,8 +12,8 @@ les notes, tipus `update` i `recent_updates`) estan **implementats a `feat/worki
 desplegats**. Les rutes `garmin/*` de l'entrenador (D033, [COACH](COACH.md)) estan
 **desplegades des del 2026-12-02** (verificades amb el compte real des del Mac; la crida
 autenticada pel Worker publicat continua pendent, vegeu [CURRENT_STATE](CURRENT_STATE.md)). Les
-rutes `gym/*` (D034, [GYM_APP](GYM_APP.md)) estan **desplegades des del 2026-12-02**. Les rutes `documents` (D035, [DOCUMENTS](DOCUMENTS.md)) estan **implementades a
-`feat/documents` amb proves locals, no desplegades**. API i MCP criden els
+rutes `gym/*` (D034, [GYM_APP](GYM_APP.md)) estan **desplegades des del 2026-12-02**. Les rutes `documents` (D035, [DOCUMENTS](DOCUMENTS.md)) estan **desplegades des del 2026-12-04**
+(pendents de provar amb un client real). API i MCP criden els
 mateixos serveis ([MCP_CONTRACT](MCP_CONTRACT.md)), per tant validació i errors són
 idèntics.
 
@@ -236,7 +236,7 @@ identificadors de compte.
 
 ## Gimnàs (D034)
 
-**Estat:** implementat i verificat en local; **no desplegat**. Les cinc rutes són sota
+**Estat:** **desplegat el 2026-12-02** (evidència a [CURRENT_STATE](CURRENT_STATE.md)). Les cinc rutes són sota
 `/api/v1/gym/` i són les úniques que accepta un token de l'app (`audience = gym`, vegeu
 [Autenticació](#autenticació)); un token `full` també les pot cridar. **El contracte complet
 (camps de cada element, valors permesos, regles del servidor, codis de rebuig i cursor) és a
