@@ -73,11 +73,11 @@ configurats. Garmin (D033) només es **llegeix**, quan Claude ho demana, i el re
   crea el repository només al primer ús (una petició rebutjada abans no obre BD), envia
   `/mcp` a `mcp.js` i la resta a `api.js`. També exporta `scheduled`, que crida el cron. El
   límit de cos és de 16 KiB, excepte `gym/sync` (256 KiB) i `/mcp` i les rutes de documents
-  (512 KiB, D035), sempre després d'autenticar.
+  (1 MiB, D035), sempre després d'autenticar.
 - `src/api.js`: adaptador HTTP de les rutes `/api/v1/…` cap als serveis.
 - `src/mcp.js`: servidor i transport oficial; registre de les 32 eines sobre els mateixos serveis
-  (13 de D023–D026, 6 de D027–D028 i 4 de Garmin de D033, desplegades; 3 d'entrenament del
-  gimnàs de D034; 6 de documents de D035, no desplegades). Des de D031 envia les
+  (13 de D023–D026, 6 de D027–D028, 4 de Garmin de D033 i 3 d'entrenament del gimnàs de D034,
+  desplegades; 6 de documents de D035, no desplegades). Des de D031 envia les
   `instructions` de `src/guide.js` en connectar i cada descripció comença pel seu disparador
   («Use when…»).
 - `src/guide.js` (D031): el text que diu al model quan llegir i quan desar a Jarvis. Es repeteix
@@ -196,7 +196,11 @@ sentència** amb CTE:
 2. `proposed` calcula el títol i el text nous (substituir, afegir o restaurar) i només continua si
    `expected_version` coincideix amb la versió que acaba de llegir.
 3. `checked` comprova que el resultat és vàlid (mida, perfil sense enllaços, enllaços del mateix
-   propietari).
+   propietari) i, si canvia el títol o el text, que el document no tingui ja 500 versions desades.
+   El recompte (`visible` + `proposed.stored`) és exacte encara que la sentència no vegi les
+   versions que un altre canvi ha desat mentre s'esperava: cada canvi de text desa el número de la
+   versió que substitueix, així que els números desats arriben sempre a `version - 1`, i els que
+   no es veuen són justament els que queden per sobre del més nou visible.
 4. `saved` insereix la versió antiga i `updated` actualitza el document; `touched` marca
    l'activitat del projecte.
 
@@ -205,13 +209,20 @@ bloqueja la fila, desa la versió 3 i deixa el document a la 4. La segona, en ll
 no coincideix, no escriu res, i el servei respon `409 document_version_conflict`. Dues peticions
 «afegeix al final» (sense `expected_version`) s'apliquen una darrere l'altra i el text acaba amb
 les dues. Quan la sentència no retorna cap fila, el servei torna a llegir per saber el motiu
-(inexistent, versió, projecte o assignatura d'un altre propietari, o resultat invàlid). Provat amb
-10 substitucions i 10 afegits simultanis a PostgreSQL local (`tests/postgres.test.js`).
+(inexistent, versió, projecte o assignatura d'un altre propietari, límit de versions o resultat
+invàlid). Un cas especial: si es demana restaurar una versió que un canvi simultani acaba de crear,
+la sentència no la veu (la seva instantània és d'abans); el servei la troba en tornar a llegir i
+**ho prova una vegada més**. Provat a PostgreSQL local (`tests/postgres.test.js`) amb 10
+substitucions i 10 afegits simultanis, 10 afegits contra el límit de versions (n'entren just els
+que hi caben) i la carrera de la restauració amb dues sessions.
 
 Les llistes, la cerca i els resums seleccionen només metadades (`char_length(content)` en lloc del
 text) i la lectura talla el tram a la BD (`substr`), de manera que el text sencer no viatja si no
 cal. La cerca fa servir `plainto_tsquery('simple', …)`: el text de l'usuari són paraules unides per
-«i», mai sintaxi, i per això no pot fallar ni canviar la consulta.
+«i», mai sintaxi, i per això no pot fallar ni canviar la consulta. Les paraules dels documents són a
+la columna `search_vector`, calculada per PostgreSQL en desar i indexada (GIN); la consulta es
+parteix en paraules amb el mateix patró. Primer es trien i es limiten els resultats i només
+llavors es calcula el fragment de cadascun.
 
 ### Aïllament per propietari, dues vegades
 
