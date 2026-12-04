@@ -155,7 +155,7 @@ servei ni el comparteixis.
 
 ### Memòria de treball i guia d'ús (D031)
 
-**Estat:** implementat a `feat/working-memory`, no desplegat.
+**Estat:** desplegat el 2026-11-30 (evidència a [CURRENT_STATE](CURRENT_STATE.md)).
 
 | Risc | Protecció |
 | --- | --- |
@@ -206,8 +206,8 @@ són orientació per al model, no un control: no impedeixen que Claude doni un m
 
 ## App de gimnàs (D034)
 
-**Estat:** implementada i verificada en local; **no desplegada**. Una **segona revisió dels
-canvis d'autenticació està en curs**. Disseny a [GYM_APP](GYM_APP.md). Aquest és un canvi de
+**Estat:** **desplegada el 2026-12-02**. La segona revisió dels canvis d'autenticació no va
+trobar res que bloquegi (vegeu [CURRENT_STATE](CURRENT_STATE.md)). Disseny a [GYM_APP](GYM_APP.md). Aquest és un canvi de
 l'OAuth: segons les regles del projecte, es revisa contra aquest model d'amenaces i manté les
 seves proves, sense dreceres ni vies alternatives.
 
@@ -269,8 +269,8 @@ d'un script de l'app conduint el consentiment, però obliga a obrir CORS i a dos
 
 ## Documents llargs (D035)
 
-**Estat:** implementat a `feat/documents` amb proves locals (simulador i PostgreSQL local);
-**no desplegat**. Disseny a [DOCUMENTS](DOCUMENTS.md), motius a [DECISIONS](DECISIONS.md).
+**Estat:** **desplegat el 2026-12-04** (migració 008 aplicada a Neon; evidència a
+[CURRENT_STATE](CURRENT_STATE.md)); pendent de provar amb Claude. Disseny a [DOCUMENTS](DOCUMENTS.md), motius a [DECISIONS](DECISIONS.md).
 
 | Risc | Protecció |
 | --- | --- |

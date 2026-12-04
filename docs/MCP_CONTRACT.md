@@ -86,7 +86,7 @@ credencial vàlida respon 401 abans de llegir el cos. La resta de rutes conserve
 
 ### Eines d'entrenament del gimnàs (D034)
 
-**Estat:** implementades i verificades en local; **no desplegades**. Són operacions de només
+**Estat:** **desplegades el 2026-12-02** (evidència a [CURRENT_STATE](CURRENT_STATE.md)). Són operacions de només
 lectura sobre el que l'app ha sincronitzat; **no escriuen res**. Retornen **resums ja calculats**
 (no milers de sèries) amb els mateixos càlculs que l'app (`src/gym-calc.js`), de manera que Claude
 i l'app sempre donen els mateixos números. Les rutes equivalents són `GET /api/v1/gym/summary`,
@@ -132,7 +132,7 @@ data o un projecte, llistats amb `truncated` i semàntica d'idempotència són e
 (`project_id`, `task_id`, `note_id`, `course_id`). Schemas estrictes: un camp desconegut
 és un error.
 
-Canvis de D031 (implementats a `feat/working-memory`, **no desplegats**): `current_state` a
+Canvis de D031 (**desplegats el 2026-11-30**): `current_state` a
 `update_project` i a les vistes de projecte; `kind: update` (registre de sessions);
 procedència `source_type`/`source_ref`/`source_date` a les notes; `recent_updates` a
 `get_project_overview`. Detall a [API_CONTRACT](API_CONTRACT.md). Versió del servidor 0.4.0.
@@ -140,7 +140,7 @@ procedència `source_type`/`source_ref`/`source_date` a les notes; `recent_updat
 ## Com sap Claude quan fer servir Jarvis (D031)
 
 **Estat:** implementat i provat amb el client oficial del SDK MCP (les `instructions`
-arriben a la resposta d'`initialize`); **no desplegat i no verificat amb cap client real**.
+arriben a la resposta d'`initialize`); **desplegat el 2026-11-30; l'avaluació manual amb clients reals continua pendent**.
 No sabem encara si Claude web/app i Claude Code passen les `instructions` al model ni com les
 resumeixen. Per això la guia va en tres capes, que diuen el mateix:
 

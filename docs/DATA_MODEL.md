@@ -381,7 +381,7 @@ de format 3 provada només en local). Procediment a
 `jarvis_migrations`: version (PK), sha256 i applied_at. Només accessible al rol
 migrador, no al runtime. `npm run db:migrate` aplica 001 i les migracions posteriors
 (fins a 008) i registra cada revisió amb el seu checksum atòmicament amb l'esquema.
-No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–007 (la 006 i la 007, el 2026-12-02 amb el desplegament de D034). La 008 (documents) està implementada a `feat/documents` i **pendent d'aplicar**.
+No és una funcionalitat d'usuari. A Neon hi ha aplicades 001–008 (la 006 i la 007, el 2026-12-02 amb el desplegament de D034; la 008, de documents, el 2026-12-04).
 Còpia/restauració a [DEVELOPMENT](DEVELOPMENT.md), decisions D018–D019, D026 i D027.
 
 ## Model conceptual futur (no implementat)

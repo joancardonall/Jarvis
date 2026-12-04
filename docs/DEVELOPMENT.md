@@ -991,11 +991,10 @@ Detall de les regles (posició de les sèries, hora d'estiu, entrenaments sense 
 
 ## Documents llargs — D035
 
-**Estat (2026-12-04): implementat i fusionat a `main`, amb proves locals (simulador i
-PostgreSQL local descartable); NO desplegat.** La migració 008 no està aplicada a Neon. Contracte
-a [DOCUMENTS](DOCUMENTS.md), riscos a [SECURITY_PRIVACY](SECURITY_PRIVACY.md#documents-llargs-d035),
-evidència a [CURRENT_STATE](CURRENT_STATE.md). Tots els passos de «Posada en marxa» són
-**pendents** i els executa o els confirma l'usuari.
+**Estat (2026-12-04): migrat i desplegat.** La migració 008 està aplicada a Neon i el Worker
+publicat té les 32 eines; passos 1–5 de «Posada en marxa» fets el 2026-12-04 (evidència a
+[CURRENT_STATE](CURRENT_STATE.md)). Queden la Skill i la comprovació amb Claude. Contracte a
+[DOCUMENTS](DOCUMENTS.md), riscos a [SECURITY_PRIVACY](SECURITY_PRIVACY.md#documents-llargs-d035).
 
 Proves (a l'arrel): `npm test`, `npm run test:worker` (32 eines), `npm run check`, `npm run build`
 i, amb el [PostgreSQL local](#postgresql-local-per-a-les-proves-dintegració), `npm run test:postgres`
@@ -1012,7 +1011,7 @@ creixement, permisos del rol runtime, còpia format 6, purga i retall de version
 
 Detall a [DOCUMENTS](DOCUMENTS.md#límits-de-creixement).
 
-### Posada en marxa (pendent)
+### Posada en marxa (feta el 2026-12-04, tret de la Skill i la prova amb Claude)
 
 **Ordre important: còpia, migrar, comprovar, proves, deploy (en una ordre separada).** El codi
 nou necessita les taules de 008; desplegar abans de migrar faria fallar les eines de documents i

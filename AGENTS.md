@@ -148,9 +148,8 @@ canvis d'autenticació no ha trobat res que bloquegi (un risc residual documenta
 (obrir `/gym/`, afegir a la pantalla d'inici, iniciar sessió, entrenament en mode avió,
 sincronitzar) i les eines d'entrenament amb Claude;
 l'entrenador amb Garmin ja està verificat amb Claude (2026-12-02); queda l'avaluació manual de D031.
-**Documents llargs (D035, `docs/DOCUMENTS.md`):** implementats i fusionats a `main` el 2026-12-04,
-**sense migrar ni desplegar**. `main` no es pot desplegar fins que s'apliqui la migració 008
-(ordre a `docs/DEVELOPMENT.md`: còpia, migrar, verificar, proves, deploy, Skill). Publicar, pujar
+**Documents llargs (D035, `docs/DOCUMENTS.md`):** **desplegats el 2026-12-04** (migració 008
+aplicada a Neon, 32 eines); falta que l'usuari pugi la Skill nova i ho provi amb Claude. Publicar, pujar
 secrets, migrar la BD real, importar dades reals i fusionar a main els executa o els confirma
 l'usuari.
 
