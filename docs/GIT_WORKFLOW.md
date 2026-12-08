@@ -18,10 +18,12 @@
 ## Historial reescrit el 2026-12-08
 
 Per treure Claude de la llista de col·laboradors de GitHub es va eliminar la línia
-`Co-Authored-By: Claude …` de 102 missatges de commit, amb aprovació de l'usuari. Només
+`Co-Authored-By: Claude …` de 102 missatges de commit (98 a les branques de GitHub i 4 a la
+branca local `feat/calendar`), amb aprovació de l'usuari. Només
 van canviar els missatges: fitxers, autors i dates són idèntics. Conseqüències:
 
-- Tots els identificadors de commit van canviar, tret del commit inicial. Un identificador
+- Tots els identificadors de commit van canviar, tret dels quatre primers commits del
+  repositori, que no tenien aquesta línia. Un identificador
   anterior al 2026-12-08 (en notes, converses o enllaços) ja no és vàlid; els que cita la
   documentació estan actualitzats.
 - Una còpia del repositori clonada abans d'aquesta data s'ha de tornar a clonar; no s'ha
