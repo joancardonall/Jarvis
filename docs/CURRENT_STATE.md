@@ -1,7 +1,11 @@
 # Estat actual
 
-Actualitzat: 2026-12-04. Document principal d'estat executable i evidència.
+Actualitzat: 2026-12-08. Document principal d'estat executable i evidència.
 Visió a [PRODUCT_VISION](PRODUCT_VISION.md), motius a [DECISIONS](DECISIONS.md).
+
+**2026-12-08:** historial de Git reescrit per treure la línia `Co-Authored-By: Claude` dels
+missatges de commit (detall a [GIT_WORKFLOW](GIT_WORKFLOW.md)). No canvia cap fitxer de codi ni
+res del que hi ha desplegat; els identificadors de commit citats aquí són els nous.
 
 ## Aprovat
 
@@ -117,7 +121,7 @@ correccions de les revisions).
 
 **Posada en marxa (2026-12-02, executada per l'agent a petició de l'usuari: «fes tu la posada en
 marxa pas a pas»):**
-- Còpia prèvia amb el codi desplegat (commit `2c5777f`): `backups/jarvis-2026-12-02T20-00-23-799Z.json`.
+- Còpia prèvia amb el codi desplegat (commit `ea5d9ad`): `backups/jarvis-2026-12-02T20-00-23-799Z.json`.
 - `npm run db:migrate`: *Migrations 001-007 and runtime table grants verified.* `npm run db:verify`:
   *Runtime connection and minimum permissions verified.* Segona còpia, format 5.
 - `npm run gym:install` i `npm run gym:build`; després `npm test` 168/168, `test:worker` 1/1,

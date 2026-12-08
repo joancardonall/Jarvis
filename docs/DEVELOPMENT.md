@@ -905,12 +905,12 @@ descartable (recepta a [PostgreSQL local](#postgresql-local-per-a-les-proves-din
 abans de migrar **trencaria tots els inicis de sessió OAuth**, perquè el codi nou escriu la
 columna `audience`, que només existeix després de la migració 006.
 
-1. **Còpia abans de migrar, amb el codi que hi ha desplegat (D033, commit `2c5777f`).** `db:backup` exigeix que la BD tingui
+1. **Còpia abans de migrar, amb el codi que hi ha desplegat (D033, commit `ea5d9ad`).** `db:backup` exigeix que la BD tingui
    exactament les migracions del codi: amb el codi actual de `main` (que ja coneix 006 i 007) i
    una BD sense migrar, fallaria amb `migration_mismatch`. Per això, a l'arrel:
 
    ```sh
-   git switch --detach 2c5777f
+   git switch --detach ea5d9ad
    npm run db:backup
    git switch main
    ```
